@@ -283,6 +283,28 @@ ${(() => {
         const rows = D.presetDiff(med).ask;
         if (!rows.length) return;
 
+        // What taking the update would do, in a line: a half-life four times shorter
+        // reshapes the whole chart, and "1.2 d / 7.7 h" alone does not say so.
+        const effect = r => {
+            const a = Number(r.mine), b = Number(r.theirs);
+            if (!(a > 0) || !(b > 0)) return '';
+            if (r.key === 'halfLife') {
+                if (b < a * 0.8) return 'Updated is shorter: the level would rise and fall more between doses.';
+                if (b > a * 1.25) return 'Updated is longer: a smoother level, slower to build up and to clear.';
+            }
+            if (r.key === 'timeToPeak') {
+                if (b < a * 0.8) return 'Updated: the peak would come sooner after each dose.';
+                if (b > a * 1.25) return 'Updated: the peak would come later after each dose.';
+            }
+            return '';
+        };
+        // Where the figures come from: the substance pages carry the sources.
+        const subs = [];
+        try {
+            const example = (med.doses && med.doses.length ? med.doses : [1])[0];
+            D.doseBaseMg(med, example).forEach(x => { if (x.substance && !subs.some(s => s.id === x.substance.id)) subs.push(x.substance); });
+        } catch (e) { /* no substance data: no link */ }
+
         const rowHtml = r => `<div class="recon-row" data-field="${escapeHtml(r.key)}">
             <div class="recon-label">${escapeHtml(r.label)}</div>
             <div class="recon-sides">
@@ -295,6 +317,7 @@ ${(() => {
                     <span class="v">${escapeHtml(r.fmt(r.theirs))}</span>
                 </button>
             </div>
+            ${effect(r) ? `<div class="dim-sm recon-effect" style="margin-top:6px">${escapeHtml(effect(r))}</div>` : ''}
         </div>`;
 
         openModal({
@@ -305,6 +328,8 @@ ${(() => {
                     and you will not be asked about it again unless the built-in figure changes
                     to something different.</div>
                 <div class="recon-list" style="margin-top:14px">${rows.map(rowHtml).join('')}</div>
+                ${subs.length ? `<div class="dim-sm" style="margin-top:10px">Where the figures come from:
+                    ${subs.map(s => `<button type="button" class="link" data-recon-sub="${escapeHtml(s.id)}">${escapeHtml(s.name)}</button>`).join(', ')}</div>` : ''}
                 <div class="note" style="margin-top:14px">
                     Taking an updated value also hands that field over to the app, so future
                     corrections to it arrive without asking. Keeping yours keeps it yours.
@@ -312,6 +337,8 @@ ${(() => {
             footHtml: `<button class="btn" data-act="close">Done</button>`,
             onMount(modal, close) {
                 modal.querySelector('[data-act="close"]').addEventListener('click', close);
+                modal.querySelectorAll('[data-recon-sub]').forEach(b =>
+                    b.addEventListener('click', () => substanceInfo(b.dataset.reconSub, medId)));
                 modal.querySelector('.recon-list').addEventListener('click', e => {
                     const btn = e.target.closest('.recon-side');
                     if (!btn) return;

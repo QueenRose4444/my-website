@@ -269,6 +269,7 @@
                     const ts = new Date(date + 'T' + time).getTime();
                     if (isNaN(ts)) { toast('Invalid date/time', 'error'); return; }
 
+                    let newId = null;
                     Store().update(s => {
                         // resolve container
                         let usePenId = penId;
@@ -294,14 +295,17 @@
                                 if (!payload.note) delete s.shots[i].note;
                             }
                         } else {
-                            s.shots.push(Object.assign({ id: uid('entry') }, payload));
+                            newId = uid('entry');
+                            s.shots.push(Object.assign({ id: newId }, payload));
                         }
                         // logging a dose clears the manual next-dose override —
                         // it applied to THIS dose, whatever was actually taken
                         const m = s.meds.find(x => x.id === med.id);
                         if (m && !initial && m.preferredNextDose != null) m.preferredNextDose = null;
                     });
-                    toast(initial ? 'Dose updated' : 'Dose logged');
+                    // the same Undo as Due now's Taken: take the new dose back out
+                    if (initial || !newId) toast('Dose updated');
+                    else toast('Dose logged', '', { actions: [{ label: 'Undo', act: () => Store().deleteDose(newId) }] });
                     close();
                 });
             },
@@ -572,8 +576,13 @@
                 </div>
                 <div class="container-hint" id="bfPreview"></div>`,
             footHtml: `
-                <button class="btn ghost" data-act="cancel">${fresh ? 'Log doses later' : 'Cancel'}</button>
-                <button class="btn primary" data-act="save">${Icons.wand} Add estimated doses</button>`,
+                ${fresh
+                    // Just added: logging from now on is the plain choice, and the one that
+                    // looks like the default; estimating past doses is the extra step.
+                    ? `<button class="btn" data-act="save">${Icons.wand} Add estimated doses</button>
+                <button class="btn primary" data-act="cancel">Log doses later</button>`
+                    : `<button class="btn ghost" data-act="cancel">Cancel</button>
+                <button class="btn primary" data-act="save">${Icons.wand} Add estimated doses</button>`}`,
             onMount(modal, close) {
                 const freqDays = () => {
                     const v = parseFloat(modal.querySelector('#bfFreqVal').value) || 7;
@@ -660,7 +669,7 @@
                         const first = doseLog[0];
                         const tail = mode === 'plan'
                             ? ` (${opts.dailySlots.length} per day: ${opts.dailySlots.map(sl => escapeHtml(`${sl.time} ${sl.dose}${med.unit}`)).join(', ')})`
-                            : `, ending on ${currentDose}${escapeHtml(med.unit)}`;
+                            : `, ending on ${currentDose} ${escapeHtml(med.unit)}`;
                         modal.querySelector('#bfPreview').innerHTML = doseLog.length
                             ? `Will add <strong>${doseLog.length}</strong> estimated dose${doseLog.length === 1 ? '' : 's'} from <strong>${D.fmtDateShort(first.timestamp)}</strong> to <strong>${D.fmtDateShort(doseLog[doseLog.length - 1].timestamp)}</strong>${tail}.`
                             : 'Nothing to add with these settings.';
@@ -777,7 +786,7 @@
                             }
                         }
                     });
-                    toast(`${doseLog.length} estimated doses added`);
+                    toast(fresh ? `${med.name} added, with ${doseLog.length} estimated doses` : `${doseLog.length} estimated doses added`);
                     close();
                     if (onDone) onDone();
                 });

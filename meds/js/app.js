@@ -236,8 +236,17 @@
                     break;
                 }
                 case 'delete-entry': {
-                    if (await confirmModal('Delete this dose?', { danger: true, yesLabel: 'Delete' }))
+                    const gone = S().state.shots.find(x => x.id === id);
+                    if (gone && await confirmModal('Delete this dose?', { danger: true, yesLabel: 'Delete' })) {
                         S().deleteDose(id);
+                        // Undo puts it back under a new id: the deletion has already been
+                        // recorded for sync, and a fresh entry cannot collide with it.
+                        const copy = JSON.parse(JSON.stringify(gone));
+                        window.UI.toast('Dose deleted', '', { actions: [{ label: 'Undo', act: () => {
+                            copy.id = window.UI.uid('entry');
+                            S().update(s => { s.shots.push(copy); });
+                        } }] });
+                    }
                     break;
                 }
                 case 'skip-dose': {

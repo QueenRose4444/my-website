@@ -246,7 +246,15 @@
         drawer.className = 'drawer';
         document.body.appendChild(back);
         document.body.appendChild(drawer);
-        const close = () => { back.remove(); drawer.remove(); };
+        // Escape closes it, as it closes a dialog; a dialog opened from inside the
+        // drawer takes the key first (it is in front, and it handles its own).
+        const onKey = e => {
+            if (e.key === 'Escape' && !document.querySelector('.modal-back, .modal')) close();
+        };
+        const close = () => { back.remove(); drawer.remove(); document.removeEventListener('keydown', onKey, true); };
+        // capture: runs before the page's own Escape handler closes a dialog, so the
+        // dialog's presence is still seen here
+        document.addEventListener('keydown', onKey, true);
         back.addEventListener('click', close);
 
         const render = () => {
@@ -332,7 +340,18 @@
                     <div class="chip-grp">${D.QUICK_MODES.map(m => chip('quickMode', m.id, m.short, set.quickMode || '')).join('')}${chip('quickMode', '', 'Not set', set.quickMode || '')}</div>
                     <div class="dim-sm" id="quickModeInfo" style="margin-top:8px">${D.quickMode(set.quickMode)
                         ? `${D.quickMode(set.quickMode).label}: ${D.quickMode(set.quickMode).first.join(' and ')} medications are listed first when you add one.`
-                        : 'Pick one to list its medications first when you add one.'} Picking one switches on what it uses and never switches anything off: the switches are below.</div>
+                        : `Pick one to list its medications first when you add one.${(() => {
+                            // Not set, but the meds being taken say which it is: say so,
+                            // rather than leave "Not set" looking like a fact about them.
+                            const taking = S.activeMeds();
+                            if (!taking.length) return '';
+                            const fit = D.QUICK_MODES.filter(q => q.id !== 'general')
+                                .map(q => ({ q, n: taking.filter(m => q.first.includes(m.category)).length }))
+                                .sort((a, b) => b.n - a.n)[0];
+                            return fit && fit.n * 2 > taking.length
+                                ? ` ${fit.n === taking.length ? 'All' : 'Most'} of the medications you take are ${escapeHtml(fit.q.label)} ones: <button type="button" class="link" data-set="quickMode" data-val="${escapeHtml(fit.q.id)}">pick ${escapeHtml(fit.q.short)}</button>.`
+                                : '';
+                        })()}`} Picking one switches on what it uses and never switches anything off: the switches are below.</div>
                 </div>
 
                 <div class="setting-block" id="presetGroupsBlock">
@@ -461,7 +480,8 @@
                         </div>`).join('')}</div>
                     <div class="chip-grp" style="margin-top:8px">
                         <button type="button" class="btn small" data-act="period-add">+ Add a time of day</button>
-                        <button type="button" class="btn small ghost" data-act="period-reset">Back to Morning and Night</button>
+                        ${JSON.stringify(D.periodsOf(set)) === JSON.stringify(D.cleanPeriods(D.DEFAULT_PERIODS)) ? ''
+                            : '<button type="button" class="btn small ghost" data-act="period-reset">Back to Morning and Night</button>'}
                     </div>
                 </div>
 
@@ -493,7 +513,8 @@
                                 chip('reminderSnoozeMin', String(n), n + ' min', String(rc.snoozeMin))).join('')}</div></div>
                         <div class="setting-row" id="reminderTakenRow"><span class="sr-sub">"Taken" logs the dose at</span>
                             <div class="chip-grp">${chip('reminderTakenAt', 'due', 'the time it was due', rc.takenAt)}${
-                                chip('reminderTakenAt', 'tap', 'the time I tap', rc.takenAt)}</div></div>
+                                chip('reminderTakenAt', 'tap', 'the time I press', rc.takenAt)}</div></div>
+                        <div class="dim-sm">The same choice as the Due now list's "Taken": changing one changes both.</div>
                         <div class="setting-row" id="reminderRepeatRow"><span class="sr-sub">If a reminder is not answered, send it again</span>
                             <div class="chip-grp">${window.Push.REPEAT_CHOICES.map(n =>
                                 chip('reminderRepeatMin', String(n), n ? `every ${n} min` : 'Off', String(rc.repeatMin))).join('')}</div></div>

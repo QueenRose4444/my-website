@@ -542,7 +542,7 @@
             // - Missed dose: no Australian text exists (the daily products are listed medicines
             //   with no CMI); the NHS wording is used. The take-within / minimum-gap numbers are
             //   the app's own, the same as the other once-daily tablets.
-            presetId: 'vitamin-d3', name: 'Vitamin D3', aka: ['Vitamin D', 'Cholecalciferol', 'Colecalciferol', 'Ostelin', 'OsteVit-D'],
+            presetId: 'vitamin-d3', name: 'Vitamin D3', aka: ['Ostelin', 'OsteVit-D', 'Vitamin D', 'Cholecalciferol', 'Colecalciferol'],
             generic: 'Cholecalciferol (colecalciferol)', type: 'pill', category: 'Vitamins & supplements', unit: 'IU',
             doses: [1000, 2000, 3000], frequency: 1, halfLife: 15, timeToPeak: 7,
             penCapacity: 60, pensPerPackage: 1, color: '#facc15',
@@ -2112,7 +2112,10 @@
     function levelExtremes(doseLog, med, nextDoseTs) {
         if (!hasPharmacokinetics(med)) return null;   // no half-life, no peak or trough to report
         const now = Date.now();
-        const horizon = Math.max(now + 3600000, nextDoseTs || (now + (med.frequency || 1) * 86400000));
+        // An overdue next dose: the stretch "until the next dose" is over, so both
+        // figures are the level now, not a point an hour ahead.
+        const horizon = nextDoseTs && nextDoseTs <= now ? now
+            : Math.max(now + 3600000, nextDoseTs || (now + (med.frequency || 1) * 86400000));
         let peak = { ts: now, v: -1 }, low = { ts: now, v: Infinity };
         const steps = 96;
         for (let i = 0; i <= steps; i++) {

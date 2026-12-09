@@ -356,7 +356,8 @@
         const autoText = m => {
             const doses = m && m.id ? Store().medDoses(m.id) : [];
             const det = doses.length ? D.detectSchedule(doses, m) : null;
-            return det && det.time ? `Auto: ${tStr(det.time)}, from your doses` : 'Auto: from the time you take it';
+            // with only a dose or two, "from your doses" overstates it: say what it rests on
+            return det && det.time ? `Auto: ${tStr(det.time)}, from your ${doses.length < 3 ? 'last dose' : 'doses'}` : 'Auto: from the time you take it';
         };
         const todSelectHtml = m => {
             const cur = todModeOf(m);
@@ -464,6 +465,7 @@
                 <label for="cmTod">Time of day</label>
                 ${todSelectHtml(m)}
                 <div class="dim-sm field-note" id="cmTodNote">A period reminds you at its reminder time and counts any dose inside its hours. Periods are set in Settings.</div>
+                <div class="field-note txt-warn" id="cmTodWarn" hidden></div>
             </div>
             <div class="field" id="cmTimesWrap"${['time', 'slots'].indexOf(todModeOf(m)) >= 0 ? '' : ' style="display:none"'}>
                 <label>Clock time — one row per dose: count × strength (e.g. 23:00 · 2 × 5mg)</label>
@@ -590,7 +592,7 @@
                         || (p.category || '').toLowerCase().includes(q));
                     const card = p => `<button class="preset ${preset && preset.presetId === p.presetId ? 'active' : ''} ${existing.has(p.presetId) ? 'dim' : ''}" data-preset="${p.presetId}">
                             <div class="p-name">${p.name}<span class="p-type">${p.type}</span></div>
-                            <div class="p-meta">${p.generic} · ${p.doses.length} doses · ${D.fmtFreq(p.frequency)}${existing.has(p.presetId) ? ' · added' : ''}</div>
+                            <div class="p-meta">${p.generic} · ${p.doses.length} ${p.doses.length === 1 ? 'dose' : 'doses'} ·${D.fmtFreq(p.frequency)}${existing.has(p.presetId) ? ' · added' : ''}</div>
                             ${(p.aka || []).length ? `<div class="p-aka dim-sm">also sold as ${escapeHtml(p.aka[0])}</div>` : ''}
                         </button>`;
                     // The groups the person chose to show; a search, "Show all groups" or a
@@ -738,10 +740,29 @@
                     if (!sel || !rowsWrap) return;
                     const v = sel.value;
                     rowsWrap.style.display = v === 'time' || v === 'slots' ? '' : 'none';
+                    // A period whose reminder is hours from when the doses are actually taken
+                    // is accepted, but said: the reminder is what the period changes.
+                    const warn = customWrap.querySelector('#cmTodWarn');
+                    if (warn) {
+                        let text = '';
+                        const p = v.startsWith('period:') ? D.periodById(setNow(), v.slice(7)) : null;
+                        const doses = p && customBase && customBase.id ? Store().medDoses(customBase.id) : [];
+                        const det = doses.length ? D.detectSchedule(doses, customBase) : null;
+                        if (p && det && det.time) {
+                            const mins = t => { const [h, mm] = String(t).split(':').map(Number); return h * 60 + mm; };
+                            const d = Math.abs(mins(det.time) - mins(p.remindAt));
+                            if (Math.min(d, 1440 - d) > 180) {
+                                text = `Your doses are usually around ${tStr(det.time)}; ${p.name} reminds you at ${tStr(p.remindAt)}. The reminder time is set in Settings.`;
+                            }
+                        }
+                        warn.textContent = text;
+                        warn.hidden = !text;
+                    }
                     const n = customWrap.querySelectorAll('#cmTimes .time-item').length;
                     const want = v === 'slots' ? 2 : v === 'time' ? 1 : 0;
                     for (let i = n; i < want; i++) addTimeRow();
                 };
+                syncTod();   // once on opening, so a saved period that is far off says so too
                 function addTimeRow() {
                     const timesWrap = customWrap.querySelector('#cmTimes');
                     const span = document.createElement('span');
@@ -907,7 +928,8 @@
                         const id = preset.presetId + '-' + Date.now().toString(36);
                         const med = Object.assign({}, preset, { id });
                         Store().update(s => { s.meds.push(med); s.activeMedId = med.id; });
-                        toast(`${med.name} added`);
+                        // no toast here: the history estimator opens next, and each way out
+                        // of it says what happened (one toast, not two at once)
                         close();
                         // straight into the history estimator — Cancel = just starting
                         M().backfill(med);
@@ -1096,7 +1118,7 @@
                             s.activeMedId = newMed.id;
                         }
                     });
-                    toast(isEdit ? 'Medication updated' : `${name} added`);
+                    if (isEdit) toast('Medication updated');   // a new med: the estimator's own toast says it
                     close();
                     // straight into the history estimator — Cancel = just starting
                     if (newMed) M().backfill(newMed);
