@@ -48,8 +48,35 @@
         const out = [];
         for (const med of S().activeMeds()) {
             if (D.isPRN(med)) continue;          // as-needed: nothing is ever "due"
-            const nd = D.predictNextDose(med, S().scheduleDoses(med.id), set);
+            const log = S().scheduleDoses(med.id);
+            let nd = D.predictNextDose(med, log, set);
             if (!nd) continue;
+            // The next dose after the last one logged may be days old. This list shows the
+            // most recent slot that is due (today's), not the oldest; the missed ones
+            // before it are in Missed doses (the same rule), and the row counts them.
+            const missed = D.missedDoses(med, log, { now, days: 60, settings: set });
+            let earlier = 0;
+            if (missed.length) {
+                const missedTs = new Set(missed.map(m => m.ts));
+                const walked = log.slice();
+                for (let i = 0; i < 400 && missedTs.has(new Date(nd.date).getTime()); i++) {
+                    const due = new Date(nd.date).getTime(), dt = new Date(due);
+                    const next = D.predictNextDose(med, [{ id: `due:${med.id}:${due}`, medId: med.id, timestamp: due,
+                        date: D.ymd(dt), time: D.hm(dt), dose: nd.dose, estimated: true, missed: true }].concat(walked), set);
+                    const nextTs = next ? new Date(next.date).getTime() : NaN;
+                    // the newest missed slot stays here while nothing newer is due yet
+                    if (!(nextTs > due) || nextTs > now) break;
+                    walked.unshift({ id: `due:${med.id}:${due}`, medId: med.id, timestamp: due, date: D.ymd(dt), time: D.hm(dt),
+                        dose: nd.dose, estimated: true, missed: true });
+                    nd = next;
+                }
+                // counted over the same 7 days as the Missed doses list, so the two agree;
+                // the slot shown here is not one of the "earlier" ones
+                const sod = new Date(now); sod.setHours(0, 0, 0, 0);
+                const from = D.addDays(sod, -7).getTime();
+                const shownTs = new Date(nd.date).getTime();
+                earlier = missed.filter(m => m.ts >= from && m.ts < shownTs).length;
+            }
             const dueTs = new Date(nd.date).getTime();
             if (!Number.isFinite(dueTs) || dueTs - now > cfg.leadMin * 60000) continue;
             const late = D.lateDoseStatus(med, nd);
@@ -57,7 +84,7 @@
             const dose = Number(nd.dose) > 0 ? Number(nd.dose) : null;
             const fine = t => dose != null && !D.nextAllowedDose(med, S().medDoses(med.id), allMeds, st.shots, dose, t);
             out.push({
-                med, nd, dueTs, dose, status, late,
+                med, nd, dueTs, dose, status, late, earlier,
                 key: D.doseSlotKey(med, dueTs, nd.time),
                 canNow: fine(now),
                 canThen: status !== 'soon' && fine(dueTs),
@@ -96,7 +123,8 @@
     // ------------------------------------------------ drawing
     function whenText(it, set, now) {
         const time = D.fmtTimeStr(it.nd.time, set);
-        const anchor = D.anchorLabel(it.nd.anchor);
+        // "before bed", or a time-of-day period's name: "due Night, 9:00 pm"
+        const anchor = D.anchorLabel(it.nd.anchor) || it.nd.periodName || '';
         const named = anchor ? `${anchor}, ${time}` : time;
         if (it.status === 'late') return `overdue · was due ${D.dayLabel(it.nd.date).toLowerCase()} ${time}`;
         if (it.status === 'due') return `due ${named}`;
@@ -125,7 +153,8 @@
                 <span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>
                 <span class="due-text">
                     <span class="due-name">${escapeHtml(m.name)}${it.dose != null ? ` <span class="due-dose">· ${escapeHtml(D.fmtDoseCount(m, it.dose, S().state.pens))}</span>` : ''}</span>
-                    <span class="due-when">${escapeHtml(whenText(it, set, now))}${blocked ? ' · open to check before logging' : ''}</span>
+                    <span class="due-when">${escapeHtml(whenText(it, set, now))}${blocked ? ' · open to check before logging' : ''}${
+                        it.earlier ? ` <span class="due-earlier" data-due-earlier="${it.earlier}">· plus ${it.earlier} earlier missed</span>` : ''}</span>
                 </span>
             </button>
             <span class="due-acts">${acts}</span>

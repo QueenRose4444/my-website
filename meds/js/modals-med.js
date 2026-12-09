@@ -338,6 +338,53 @@
             ${D.SCHEDULE_ANCHORS.map(a => `<option value="${a.id}"${selected === a.id ? ' selected' : ''}>${a.label}</option>`).join('')}
         </select>`;
 
+        // ---- which days and what time of day ----
+        // "Time of day" is one obvious control: auto (saying what auto is using right
+        // now), one of the person's periods, a clock time, or several times a day. The
+        // time rows below it are the same rows as before, shown only for the last two.
+        const setNow = () => Store().state.settings;
+        const tStr = t => D.fmtTimeStr(t, setNow());
+        const periodRange = p => `${tStr(p.start)}–${tStr(p.end === '24:00' ? '00:00' : p.end)}`;
+        const todModeOf = m => {
+            const slots = D.getScheduleSlots(m || {});
+            if (slots.length >= 2) return 'slots';
+            if (m && m.schedulePeriod && D.periodById(setNow(), m.schedulePeriod)) return 'period:' + m.schedulePeriod;
+            if (slots.length === 1 || (m && m.scheduleTime && m.scheduleTime !== 'auto')) return 'time';
+            return 'auto';
+        };
+        /** What "Auto" is using now: the time the page would predict from the doses. */
+        const autoText = m => {
+            const doses = m && m.id ? Store().medDoses(m.id) : [];
+            const det = doses.length ? D.detectSchedule(doses, m) : null;
+            return det && det.time ? `Auto: ${tStr(det.time)}, from your doses` : 'Auto: from the time you take it';
+        };
+        const todSelectHtml = m => {
+            const cur = todModeOf(m);
+            const opt = (v, label) => `<option value="${escapeHtml(v)}"${cur === v ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+            return `<select id="cmTod" aria-label="Time of day">
+                ${opt('auto', autoText(m))}
+                ${D.periodsOf(setNow()).map(p => opt('period:' + p.id, `${p.name} (${periodRange(p)}) · reminder ${tStr(p.remindAt)}`)).join('')}
+                ${opt('time', 'A clock time')}
+                ${opt('slots', 'Several times a day')}
+            </select>`;
+        };
+        /** The weekdays a med is set to: its set-day list, or its one usual weekday. */
+        const initialDays = m => {
+            const sd = D.getScheduleDays(m || {});
+            if (sd.length) return sd;
+            return m && D.DAY_NAMES.indexOf(m.scheduleDay) >= 0 ? [{ day: m.scheduleDay }] : [];
+        };
+        /** One row per chosen weekday, when two or more are chosen: its own period or time. */
+        const dayRowHtml = e => `<div class="day-row" data-dayrow="${e.day}">
+            <span class="day-name">${e.day}</span>
+            <select data-dayperiod aria-label="${e.day}: time of day">
+                <option value="">Same as Time of day</option>
+                ${D.periodsOf(setNow()).map(p => `<option value="period:${escapeHtml(p.id)}"${e.period === p.id ? ' selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+                <option value="time"${!e.period && e.time ? ' selected' : ''}>Clock time</option>
+            </select>
+            <input type="time" data-daytime value="${!e.period && e.time ? e.time : ''}" aria-label="${e.day}: clock time"${!e.period && e.time ? '' : ' style="display:none"'}>
+        </div>`;
+
         const durRow = (id, label, days, dflt, ph, allowPerDay) => {
             const d0 = durVal(days, dflt, allowPerDay);
             return `<div class="field nomb"><label>${label}</label>
@@ -386,7 +433,7 @@
                     <select id="cmCategory">${D.CATEGORY_ORDER.map(c => `<option ${((m && m.category) || 'Other') === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
             </div>
             </div>
-            <div class="form-group"><div class="fg-title">Schedule</div>
+            <div class="form-group" id="cmGroupSchedule"><div class="fg-title">Schedule</div>
             <div class="field-row">
                 ${durRow('cmFreq', 'How often — e.g. 3 × per day, 12 hours, 1 week', m ? m.frequency : 7, 7, '', true)}
             </div>
@@ -398,14 +445,28 @@
                 <div class="dim-sm prn-note">No schedule, no reminders, and never overdue. Doses are still
                     logged and charted exactly the same.</div>
             </div>
-            <div class="field">
-                <label>Usual day of week (weekly meds) — Auto detects from your history</label>
+            <div class="field" id="cmDaysField">
+                <label>Which days</label>
                 <div class="chip-grp" id="cmSchedDay">
-                    ${['auto', 'daily'].concat(D.DAY_NAMES).map(dn => `<button class="chip sm ${(m && m.scheduleDay ? m.scheduleDay : 'auto') === dn ? 'active' : ''}" data-day="${dn}">${dn === 'auto' ? 'Auto' : dn === 'daily' ? 'Every day' : dn.slice(0, 3)}</button>`).join('')}
+                    ${(() => {
+                        const picked = initialDays(m).map(e => e.day);
+                        const base = picked.length ? '' : (m && (m.scheduleDay === 'daily') ? 'daily' : 'auto');
+                        return ['auto', 'daily'].concat(D.DAY_NAMES).map(dn => {
+                            const on = dn === 'auto' || dn === 'daily' ? base === dn : picked.indexOf(dn) >= 0;
+                            return `<button type="button" class="chip sm ${on ? 'active' : ''}" data-day="${dn}" aria-pressed="${on}">${dn === 'auto' ? 'Auto' : dn === 'daily' ? 'Every day' : dn.slice(0, 3)}</button>`;
+                        }).join('');
+                    })()}
                 </div>
+                <div class="dim-sm field-note">One weekday for weekly. Several for set days (Tue and Fri): the day never drifts, and each day can have its own time of day.</div>
+                <div class="day-rows" id="cmDayRows">${(() => { const d0 = initialDays(m); return d0.length >= 2 ? d0.map(dayRowHtml).join('') : ''; })()}</div>
             </div>
-            <div class="field">
-                <label>Usual time(s) of day — one row per daily dose: count × strength (e.g. 23:00 · 2 × 5mg). Blank = auto-detect</label>
+            <div class="field" id="cmTodField">
+                <label for="cmTod">Time of day</label>
+                ${todSelectHtml(m)}
+                <div class="dim-sm field-note" id="cmTodNote">A period reminds you at its reminder time and counts any dose inside its hours. Periods are set in Settings.</div>
+            </div>
+            <div class="field" id="cmTimesWrap"${['time', 'slots'].indexOf(todModeOf(m)) >= 0 ? '' : ' style="display:none"'}>
+                <label>Clock time — one row per dose: count × strength (e.g. 23:00 · 2 × 5mg)</label>
                 <div class="time-list" id="cmTimes">
                     ${(() => {
                         const slots = D.getScheduleSlots(m || {});
@@ -458,12 +519,27 @@
             sub: isEdit ? 'Changes only affect this account.' : 'Pick a preset or set up something custom.',
             bodyHtml: `
                 ${isEdit ? '' : `
-                <div class="chip-grp" style="margin-bottom:16px" id="modeChips">
-                    <button class="chip ${mode === 'preset' ? 'active' : ''}" data-mode="preset">From preset</button>
-                    <button class="chip ${mode === 'custom' ? 'active' : ''}" data-mode="custom">Custom med</button>
+                <div class="mode-row">
+                    <div class="chip-grp" id="modeChips">
+                        <button class="chip ${mode === 'preset' ? 'active' : ''}" data-mode="preset">From preset</button>
+                        <button class="chip ${mode === 'custom' ? 'active' : ''}" data-mode="custom">Custom med</button>
+                    </div>
+                    <div class="jump-wrap" id="presetJump">
+                        <button type="button" class="chip jump-btn" id="presetJumpBtn" aria-haspopup="true" aria-expanded="false">Jump <span class="jump-caret">▾</span></button>
+                        <div class="jump-menu" id="presetJumpMenu" hidden>
+                            ${(() => {
+                                // The page's own menu, not the browser's: it looks like the rest of the page.
+                                const g = D.presetGroupsFor(Store().state.settings);
+                                const item = c => `<button type="button" class="jump-item" data-jump="${escapeHtml(c)}">${escapeHtml(c)}</button>`;
+                                return g.shown.map(item).join('')
+                                    + (g.hidden.length ? `<div class="jump-sep">Hidden groups</div>${g.hidden.map(item).join('')}` : '');
+                            })()}
+                        </div>
+                    </div>
                 </div>
                 <div id="presetWrap">
-                    <div class="field"><input id="presetSearch" placeholder="Search presets…"></div>
+                    <div class="field nomb"><input id="presetSearch" placeholder="Search presets…"></div>
+                    <div class="chip-scroll" id="presetJumpBar" aria-label="Groups"></div>
                     <div class="preset-grid" id="presetGrid"></div>
                     <div id="presetDetails"></div>
                 </div>`}
@@ -472,6 +548,12 @@
                 <button class="btn ghost" data-act="cancel">Cancel</button>
                 <button class="btn primary" data-act="save" ${isEdit ? '' : 'disabled'}>${Icons.check} ${isEdit ? 'Save changes' : 'Add medication'}</button>`,
             onMount(modal, close) {
+                // Editing is mostly changing when it is taken, so the Schedule group comes
+                // first there instead of a screen down, below the name and the doses.
+                if (isEdit) {
+                    const wrap = modal.querySelector('#customWrap'), sched = modal.querySelector('#cmGroupSchedule');
+                    if (wrap && sched) wrap.prepend(sched);
+                }
                 const saveBtn = modal.querySelector('[data-act="save"]');
                 const refreshSaveState = () => {
                     if (mode === 'preset') { saveBtn.disabled = !preset; return; }
@@ -482,6 +564,17 @@
                 const parseDoses = () => (modal.querySelector('#cmDoses') ? modal.querySelector('#cmDoses').value : '')
                     .split(',').map(x => parseFloat(x.trim())).filter(n => !isNaN(n) && n > 0);
 
+                let showAllGroups = false;
+                // Scroll the list so a group's heading sits at the top. A hidden group is
+                // listed first (show all), and a search is cleared so the group is there.
+                const jumpTo = cat => {
+                    const search = modal.querySelector('#presetSearch');
+                    if (D.presetGroupsFor(Store().state.settings).hidden.includes(cat)) showAllGroups = true;
+                    if (search && search.value) search.value = '';
+                    renderPresets('');
+                    const head = [...modal.querySelectorAll('#presetGrid .preset-cat')].find(h => h.dataset.cat === cat);
+                    if (head) head.scrollIntoView({ block: 'start', behavior: 'smooth' });
+                };
                 const renderPresets = filter => {
                     const grid = modal.querySelector('#presetGrid');
                     if (!grid) return;
@@ -500,13 +593,24 @@
                             <div class="p-meta">${p.generic} · ${p.doses.length} doses · ${D.fmtFreq(p.frequency)}${existing.has(p.presetId) ? ' · added' : ''}</div>
                             ${(p.aka || []).length ? `<div class="p-aka dim-sm">also sold as ${escapeHtml(p.aka[0])}</div>` : ''}
                         </button>`;
-                    grid.innerHTML = D.categoryOrderFor(Store().state.settings.quickMode)
-                        .map(cat => {
-                            const group = matches.filter(p => p.category === cat);
-                            if (!group.length) return '';
-                            return `<div class="preset-cat">${cat}</div>` + group.map(card).join('');
-                        })
+                    // The groups the person chose to show; a search, "Show all groups" or a
+                    // jump to a hidden group lists every group.
+                    const groups = D.presetGroupsFor(Store().state.settings);
+                    const cats = q || showAllGroups ? groups.shown.concat(groups.hidden) : groups.shown;
+                    const drawn = cats.filter(cat => matches.some(p => p.category === cat));
+                    grid.innerHTML = drawn
+                        .map(cat => `<div class="preset-cat" data-cat="${escapeHtml(cat)}">${escapeHtml(cat)}</div>`
+                            + matches.filter(p => p.category === cat).map(card).join(''))
                         .join('') || '<div class="empty pad-sm"><div class="em-sub">No matches — try a custom med</div></div>';
+                    const moreN = !q && !showAllGroups ? groups.hidden.length : 0;
+                    if (moreN) grid.insertAdjacentHTML('beforeend',
+                        `<button type="button" class="btn small ghost preset-more" data-show-all>Show all groups (${moreN} more)</button>`);
+                    const bar = modal.querySelector('#presetJumpBar');
+                    if (bar) {
+                        bar.innerHTML = drawn.length > 1
+                            ? drawn.map(cat => `<button type="button" class="chip sm" data-jump="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`).join('') : '';
+                        bar.style.display = drawn.length > 1 ? '' : 'none';
+                    }
                     // details of the selected preset, with a route to tweak them
                     const det = modal.querySelector('#presetDetails');
                     if (det) det.innerHTML = !preset ? '' : `
@@ -519,7 +623,37 @@
                 renderPresets();
 
                 const presetGrid = modal.querySelector('#presetGrid');
+                const jumpBar = modal.querySelector('#presetJumpBar');
+                if (jumpBar) jumpBar.addEventListener('click', e => {
+                    const b = e.target.closest('[data-jump]');
+                    if (b) jumpTo(b.dataset.jump);
+                });
+                const jumpBtn = modal.querySelector('#presetJumpBtn');
+                const jumpMenu = modal.querySelector('#presetJumpMenu');
+                const setJumpOpen = open => {
+                    if (!jumpMenu || !jumpBtn) return;
+                    jumpMenu.hidden = !open;
+                    jumpBtn.setAttribute('aria-expanded', String(open));
+                    jumpBtn.classList.toggle('active', open);
+                };
+                if (jumpBtn) jumpBtn.addEventListener('click', e => { e.stopPropagation(); setJumpOpen(jumpMenu.hidden); });
+                if (jumpMenu) jumpMenu.addEventListener('click', e => {
+                    const b = e.target.closest('[data-jump]');
+                    if (!b) return;
+                    setJumpOpen(false);
+                    jumpTo(b.dataset.jump);
+                });
+                // a tap anywhere else, or Escape, closes the menu (Escape only the menu, not the modal)
+                modal.addEventListener('click', e => { if (!e.target.closest('#presetJump')) setJumpOpen(false); });
+                modal.addEventListener('keydown', e => {
+                    if (e.key === 'Escape' && jumpMenu && !jumpMenu.hidden) { e.stopPropagation(); setJumpOpen(false); jumpBtn.focus(); }
+                }, true);
                 if (presetGrid) presetGrid.addEventListener('click', e => {
+                    if (e.target.closest('[data-show-all]')) {
+                        showAllGroups = true;
+                        renderPresets(modal.querySelector('#presetSearch').value);
+                        return;
+                    }
                     const b = e.target.closest('[data-preset]');
                     if (!b) return;
                     preset = D.MED_PRESETS.find(p => p.presetId === b.dataset.preset);
@@ -536,6 +670,7 @@
                     mode = b.dataset.mode;
                     modeChips.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.mode === mode));
                     modal.querySelector('#presetWrap').style.display = mode === 'preset' ? '' : 'none';
+                    modal.querySelector('#presetJump').style.display = mode === 'preset' ? '' : 'none';
                     modal.querySelector('#customWrap').style.display = mode === 'custom' ? '' : 'none';
                     refreshSaveState();
                 });
@@ -578,27 +713,79 @@
                     if (m && m.dose2halfLife) renderDoseHl();
                 };
 
+                // The weekdays picked in the chips, Sunday first.
+                const pickedDays = () => Array.from(customWrap.querySelectorAll('#cmSchedDay .chip.active'))
+                    .map(c => c.dataset.day).filter(d => D.DAY_NAMES.indexOf(d) >= 0);
+                // One row per picked day once there are two or more, keeping what was
+                // already chosen on a row that stays.
+                const syncDayRows = () => {
+                    const wrap = customWrap.querySelector('#cmDayRows');
+                    if (!wrap) return;
+                    const keep = {};
+                    wrap.querySelectorAll('[data-dayrow]').forEach(r => {
+                        const v = r.querySelector('[data-dayperiod]').value;
+                        const t = r.querySelector('[data-daytime]').value;
+                        keep[r.dataset.dayrow] = v.indexOf('period:') === 0 ? { period: v.slice(7) } : v === 'time' ? { time: t || '09:00' } : {};
+                    });
+                    const days = pickedDays();
+                    wrap.innerHTML = days.length >= 2 ? days.map(day => dayRowHtml(Object.assign({ day }, keep[day] || {}))).join('') : '';
+                };
+                // Time of day decides whether the clock-time rows show; a clock time
+                // needs one row and "several" at least two.
+                const syncTod = () => {
+                    const sel = customWrap.querySelector('#cmTod');
+                    const rowsWrap = customWrap.querySelector('#cmTimesWrap');
+                    if (!sel || !rowsWrap) return;
+                    const v = sel.value;
+                    rowsWrap.style.display = v === 'time' || v === 'slots' ? '' : 'none';
+                    const n = customWrap.querySelectorAll('#cmTimes .time-item').length;
+                    const want = v === 'slots' ? 2 : v === 'time' ? 1 : 0;
+                    for (let i = n; i < want; i++) addTimeRow();
+                };
+                function addTimeRow() {
+                    const timesWrap = customWrap.querySelector('#cmTimes');
+                    const span = document.createElement('span');
+                    span.className = 'time-item';
+                    // Built from the same helper as the rendered rows — a second
+                    // hand-written copy of this markup is how a new row would quietly
+                    // end up without an anchor picker.
+                    span.innerHTML = '<input type="time" data-schedtime>' + anchorSelectHtml('')
+                        + '<input type="number" min="1" step="1" value="1" data-schedcount title="How many at once — 2 × 5mg = a 10mg dose"><span class="dim-sm">×</span><input type="number" min="0" step="any" data-scheddose placeholder="dose" title="Strength of each (blank = usual)"><button type="button" class="icon-btn xs" data-deltime title="Remove">✕</button>';
+                    timesWrap.insertBefore(span, customWrap.querySelector('#cmAddTime'));
+                }
+                const todFollowRows = () => {
+                    const sel = customWrap.querySelector('#cmTod');
+                    const n = customWrap.querySelectorAll('#cmTimes .time-item').length;
+                    if (sel && n >= 2 && sel.value !== 'slots') sel.value = 'slots';
+                    else if (sel && n === 1 && sel.value === 'slots') sel.value = 'time';
+                };
+
                 customWrap.addEventListener('click', e => {
                     const dayBtn = e.target.closest('#cmSchedDay [data-day]');
                     if (dayBtn) {
-                        cmSchedDay = dayBtn.dataset.day;
-                        customWrap.querySelectorAll('#cmSchedDay .chip').forEach(c => c.classList.toggle('active', c.dataset.day === cmSchedDay));
+                        const dn = dayBtn.dataset.day;
+                        const chips = customWrap.querySelectorAll('#cmSchedDay .chip');
+                        const setOn = (c, on) => { c.classList.toggle('active', on); c.setAttribute('aria-pressed', String(on)); };
+                        if (dn === 'auto' || dn === 'daily') {
+                            // Auto and Every day replace any weekdays
+                            cmSchedDay = dn;
+                            chips.forEach(c => setOn(c, c.dataset.day === dn));
+                        } else {
+                            // weekdays toggle; the last one off goes back to Auto
+                            setOn(dayBtn, !dayBtn.classList.contains('active'));
+                            chips.forEach(c => { if (c.dataset.day === 'auto' || c.dataset.day === 'daily') setOn(c, false); });
+                            if (!pickedDays().length) { cmSchedDay = 'auto'; chips.forEach(c => { if (c.dataset.day === 'auto') setOn(c, true); }); }
+                        }
+                        syncDayRows();
                         return;
                     }
                     if (e.target.closest('#cmAddTime')) {
-                        const timesWrap = customWrap.querySelector('#cmTimes');
-                        const span = document.createElement('span');
-                        span.className = 'time-item';
-                        // Built from the same helper as the rendered rows — a second
-                        // hand-written copy of this markup is how a new row would quietly
-                        // end up without an anchor picker.
-                        span.innerHTML = '<input type="time" data-schedtime>' + anchorSelectHtml('')
-                            + '<input type="number" min="1" step="1" value="1" data-schedcount title="How many at once — 2 × 5mg = a 10mg dose"><span class="dim-sm">×</span><input type="number" min="0" step="any" data-scheddose placeholder="dose" title="Strength of each (blank = usual)"><button type="button" class="icon-btn xs" data-deltime title="Remove">✕</button>';
-                        timesWrap.insertBefore(span, customWrap.querySelector('#cmAddTime'));
+                        addTimeRow();
+                        todFollowRows();
                         return;
                     }
                     const del = e.target.closest('[data-deltime]');
-                    if (del) { del.closest('.time-item').remove(); return; }
+                    if (del) { del.closest('.time-item').remove(); todFollowRows(); return; }
                     const typeBtn = e.target.closest('#cmType [data-type]');
                     if (typeBtn) {
                         cmType = typeBtn.dataset.type;
@@ -691,6 +878,13 @@
                         if (doseHlWrap && doseHlWrap.style.display !== 'none') renderDoseHl();
                     }
                     if (e.target.id === 'cmPRN') syncPrn();
+                    if (e.target.id === 'cmTod') syncTod();
+                    const dp = e.target.closest('[data-dayperiod]');
+                    if (dp) {
+                        const t = dp.parentElement.querySelector('[data-daytime]');
+                        t.style.display = dp.value === 'time' ? '' : 'none';
+                        if (dp.value === 'time' && !t.value) t.value = '09:00';
+                    }
                 });
                 if (editMed && editMed.dose2halfLife) renderDoseHl();
 
@@ -701,6 +895,7 @@
                     const modeChipsEl = modal.querySelector('#modeChips');
                     if (modeChipsEl) modeChipsEl.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.mode === 'custom'));
                     modal.querySelector('#presetWrap').style.display = 'none';
+                    modal.querySelector('#presetJump').style.display = 'none';
                     customWrap.style.display = '';
                     renderCustomForm(Object.assign({}, preset));
                     refreshSaveState();
@@ -733,6 +928,8 @@
                     const subId = subSel && subSel.value && subSel.value !== '__new' ? subSel.value : '';
                     const subPer = parseFloat((modal.querySelector('#cmSubPer') || {}).value);
                     const subSalt = (modal.querySelector('#cmSubSalt') || {}).value || undefined;
+                    const todMode = /** @type {HTMLSelectElement|null} */ (modal.querySelector('#cmTod'))
+                        ? /** @type {HTMLSelectElement} */ (modal.querySelector('#cmTod')).value : 'auto';
                     const medPayload = {
                         name,
                         generic: modal.querySelector('#cmGeneric').value.trim(),
@@ -751,8 +948,10 @@
                         unit: modal.querySelector('#cmUnit').value,
                         color: modal.querySelector('#cmColor').value,
                         category: modal.querySelector('#cmCategory').value,
-                        scheduleDay: cmSchedDay,
-                        scheduleTimes: Array.from(modal.querySelectorAll('#cmTimes .time-item')).map(item => {
+                        scheduleDay: cmSchedDay === 'daily' ? 'daily' : 'auto',
+                        // the clock-time rows count only when Time of day is a clock time
+                        // or several (hidden rows under Auto or a period are not a schedule)
+                        scheduleTimes: (todMode === 'time' || todMode === 'slots' ? Array.from(modal.querySelectorAll('#cmTimes .time-item')) : []).map(item => {
                             const time = item.querySelector('[data-schedtime]').value;
                             const per = parseFloat(item.querySelector('[data-scheddose]').value);
                             const cntEl = item.querySelector('[data-schedcount]');
@@ -773,6 +972,33 @@
                         graphStep: parseFloat(modal.querySelector('#cmGraphStep').value) || null,
                     };
                     medPayload.scheduleTime = (medPayload.scheduleTimes[0] && medPayload.scheduleTimes[0].time) || 'auto';
+                    // Time of day as a period, and the weekdays. One
+                    // weekday stays the old single `scheduleDay`, so a weekly med saves
+                    // exactly as before; two or more become `scheduleDays`, each with
+                    // its own period or time, and set the interval to match.
+                    medPayload.schedulePeriod = todMode.indexOf('period:') === 0 ? todMode.slice(7) : null;
+                    const days = pickedDays();
+                    medPayload.scheduleDays = [];
+                    // Two or more set times a day on set weekdays: the times say
+                    // WHEN on each day, so every picked day (even one) is a bare entry in
+                    // `scheduleDays`, which the slot schedule reads. A single weekday as
+                    // the old `scheduleDay` would be ignored by it, and taken every day.
+                    if (days.length && medPayload.scheduleTimes.length >= 2) {
+                        medPayload.scheduleDay = 'days';
+                        medPayload.scheduleDays = days.map(day => ({ day }));
+                    } else if (days.length === 1) medPayload.scheduleDay = days[0];
+                    else if (days.length >= 2) {
+                        medPayload.scheduleDay = 'days';
+                        medPayload.scheduleDays = days.map(day => {
+                            const row = modal.querySelector(`#cmDayRows [data-dayrow="${day}"]`);
+                            const v = row ? row.querySelector('[data-dayperiod]').value : '';
+                            const t = row ? row.querySelector('[data-daytime]').value : '';
+                            if (v.indexOf('period:') === 0) return { day, period: v.slice(7) };
+                            if (v === 'time' && /^\d{1,2}:\d{2}$/.test(t)) return { day, time: t };
+                            return { day };
+                        });
+                        if (!D.isPRN(medPayload) && todMode !== 'slots') medPayload.frequency = Math.round((7 / days.length) * 100) / 100;
+                    }
                     if (customBase && customBase.presetId) medPayload.presetId = customBase.presetId;
                     // An explicit choice — including explicitly NONE — is the
                     // user's, and is marked as such so upgradeMedFromPreset never

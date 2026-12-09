@@ -172,6 +172,9 @@
         dueSoonMin: '60',           // list a dose this many minutes before it is due: 0 | 30 | 60 | 90
         reminderRepeatMin: '0',     // send an unanswered reminder again every N min: 0 (off) | 5 | 10 | 15 | 30
         reminderRepeatTimes: '3',   // and how many times: 1 | 2 | 3 | 5
+        // Time-of-day periods: named clock ranges, each with its own reminder
+        // time. Syncs, so a renamed period reads the same on every device.
+        periods: D.DEFAULT_PERIODS.map(p => Object.assign({}, p)),
         textScale: 'md',   // mobile text zoom: md | lg | xl
         dashAll: false,     // dashboard shows the all-meds overview when multiple meds
         onboardedAt: null,
@@ -450,7 +453,8 @@
             const out = Object.assign(base, s || {});
             out.settings = Object.assign({}, DEFAULT_SETTINGS, (s && s.settings) || {});
             out.meds = (out.meds || []).filter(Boolean).map(upgradeMedFromPreset);
-            out.trashedMeds = (out.trashedMeds || []).map(upgradeMedFromPreset);
+            // a null here became a ghost archived med with no id
+            out.trashedMeds = (Array.isArray(out.trashedMeds) ? out.trashedMeds : []).filter(m => m && typeof m === 'object').map(upgradeMedFromPreset);
             out.shots = (out.shots || []).filter(x => x && x.timestamp);
             out.weights = (out.weights || []).filter(x => x && x.timestamp && !isNaN(parseFloat(x.kg)));
             // A pain entry needs a score on a known scale; a check-in needs its kind.
@@ -471,19 +475,26 @@
             out.settings.painWords = window.Pain ? window.Pain.cleanWords(out.settings.painWords)
                 : (Array.isArray(out.settings.painWords) ? out.settings.painWords : []);
             if (window.Pain ? !window.Pain.WORD_SETS[out.settings.painWordSet] : typeof out.settings.painWordSet !== 'string') out.settings.painWordSet = '';
+            // Period names are typed by the person and drawn into the page; only clean
+            // ones get through (a bad entry is dropped, a missing list is the defaults).
+            out.settings.periods = D.cleanPeriods(out.settings.periods);
 
             // TYPES, checked once here, because every renderer trusts them. Whatever
             // arrives from storage, a sync or an imported file passes through this, and a
             // "dose" that is a string of HTML would otherwise be written straight into
             // the doses table. Copies, so the caller's object is never changed.
             const num = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
-            const ymdRe = /^\d{4}-\d{2}-\d{2}$/, hmRe = /^\d{1,2}:\d{2}$/;
+            const ymdRe = /^\d{4}-\d{2}-\d{2}$/, hmRe = /^(\d{1,2}):(\d{2})$/;
             const when = (x) => {
                 x.timestamp = num(x.timestamp);
                 if (!x.timestamp) return false;
                 const dt = new Date(x.timestamp);
                 if (!ymdRe.test(x.date)) x.date = D.ymd(dt);
-                if (!hmRe.test(x.time)) x.time = D.hm(dt);
+                // Strictly HH:MM, because `new Date(date + 'T' + time)` is Invalid Date
+                // for "9:05". A one-digit hour is padded (it is a real time, not junk);
+                // anything else is read from the timestamp.
+                const t = hmRe.exec(typeof x.time === 'string' ? x.time : '');
+                x.time = t && Number(t[1]) < 24 && Number(t[2]) < 60 ? t[1].padStart(2, '0') + ':' + t[2] : D.hm(dt);
                 return true;
             };
             const http = (u) => typeof u === 'string' && /^https?:\/\//i.test(u.trim());
@@ -515,6 +526,18 @@
                 // null frequency is PRN, so only a present, non-null value is coerced
                 if (c.frequency != null) c.frequency = num(c.frequency);
                 if (typeof c.color !== 'string' || !/^#[0-9a-fA-F]{3,8}$/.test(c.color)) c.color = '#5fc8c8';
+                // The unit is drawn into the page in many places (one of them was
+                // not escaped). A short plain string, never markup; an unreadable one is
+                // dropped and the page falls back to its usual unit.
+                if ('unit' in c && c.unit != null) {
+                    const u = (typeof c.unit === 'string' || typeof c.unit === 'number')
+                        ? String(c.unit).replace(/[<>]/g, '').trim().slice(0, 16).trim() : '';
+                    if (u !== c.unit) { if (u) c.unit = u; else delete c.unit; }
+                }
+                // Set weekdays and a period: optional, so only a present
+                // value is cleaned, and an old med comes through exactly as it was.
+                if ('scheduleDays' in c) c.scheduleDays = D.getScheduleDays(c);
+                if ('schedulePeriod' in c && (typeof c.schedulePeriod !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(c.schedulePeriod))) c.schedulePeriod = null;
                 if (c.missedDose && typeof c.missedDose === 'object') {
                     c.missedDose = Object.assign({}, c.missedDose);
                     if (!http(c.missedDose.sourceUrl)) delete c.missedDose.sourceUrl;
@@ -555,6 +578,13 @@
             if (!out.activeMedId || !out.meds.some(m => m.id === out.activeMedId)) {
                 out.activeMedId = null; // resolved lazily to the next-due med
             }
+            // A stopped med opened last time is not what to open on next time: with a med
+            // still being taken, a fresh load starts on that one instead. (Inside a
+            // session a stopped med stays open once chosen, through sync pulls too, which
+            // come through here; see activeMed.)
+            const sel = out.activeMedId && out.meds.find(m => m.id === out.activeMedId);
+            const openNow = this.state && this.state.activeMedId === out.activeMedId;
+            if (sel && sel.stoppedAt && !openNow && out.meds.some(m => !m.stoppedAt)) out.activeMedId = null;
             return out;
         },
 

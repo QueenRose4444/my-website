@@ -262,9 +262,17 @@
             // A patch is zero-order by design: it delivers a stated amount per day for
             // the whole wear time. Drawn as a bolus it shows a peak that does not
             // exist, on a product whose entire point is not having one. Twice-weekly wear is ~84 h.
+            // halfLife is the PATCH's measured apparent half-life, 7.7 h for Estradot 5 cm2
+            // (50 mcg/day): Estradot Product Monograph, Sandoz Canada, Table 8
+            // (pdf.hres.ca/dpd_pm/00082883.PDF); FDA Vivelle-Dot gives 5.9-7.7 h. Not estradiol's
+            // own ~1 h plasma half-life. With it the level is ~90% of plateau by 24 h, flat while
+            // worn, and mostly gone 24 h after removal, as the labels say (plateau within 8-13 h,
+            // back to baseline within 24 h). timeToPeak 1.28 d is Table 8's steady-state Tmax
+            // (display only here: the release spec draws the curve). Sources quoted in
+            // docs/research/estradiol-patch-pk.md (med-page project).
             release: { type: 'zero-order', immediateFrac: 0, durationH: 84, ratePerDay: true },
             presetId: 'estradiol-patch', name: 'Estradiol patches', generic: 'Estradiol TD (Estradot, Evorel)', type: 'patch', category: 'HRT — feminising',
-            doses: [25, 37.5, 50, 75, 100, 150, 200], frequency: 3.5, halfLife: 1.2, timeToPeak: 1,
+            doses: [25, 37.5, 50, 75, 100, 150, 200], frequency: 3.5, halfLife: 7.7 / 24, timeToPeak: 1.28,
             penCapacity: 8, pensPerPackage: 1, unit: 'mcg', color: '#e879f9',
             titration: [{ dose: 50, weeks: 12 }, { dose: 100, weeks: 12 }, { dose: 150, weeks: 12 }],
             missedDose: {
@@ -518,6 +526,33 @@
                 sourceUrl: 'https://www.accessdata.fda.gov/drugsatfda_docs/label/2018/020998s050lbl.pdf',
             },
         },
+        {
+            // Sources, all quoted in docs/research/vitamin-d-preset.md (med-page project):
+            // - Strength: 1000 IU (25 mcg) is the usual Australian daily capsule (TGA vitamin D3
+            //   testing survey, tga.gov.au/node/510317; healthdirect OsteVit-D One-a-Day).
+            //   1 mcg = 40 IU (NHMRC NRV "1 IU equals 0.025 µg"; NIH ODS).
+            // - The curve is serum 25(OH)D, the stored form, not cholecalciferol itself, whose
+            //   plasma half-life is only 19 to 48 h (AU PI, OsteVit-D One-A-Week, 5.2). NHMRC calls
+            //   25(OH)D "the indicator of choice". Its half-life is about 15 days (NIH ODS; Jones
+            //   2008, PMID 18689406; Best 2022, PMID 34843870, measured 13.6 d). Peak about 7 days
+            //   after a single 25 mcg dose (Best 2022: Tmax 168 h, n = 10, so a rough figure).
+            // - Upper level 80 µg (3200 IU) a day for adults (NHMRC NRV). It is a long-term
+            //   intake guide, not a 24-hour ceiling like paracetamol's, so it is said in the note
+            //   rather than enforced as one.
+            // - Missed dose: no Australian text exists (the daily products are listed medicines
+            //   with no CMI); the NHS wording is used. The take-within / minimum-gap numbers are
+            //   the app's own, the same as the other once-daily tablets.
+            presetId: 'vitamin-d3', name: 'Vitamin D3', aka: ['Vitamin D', 'Cholecalciferol', 'Colecalciferol', 'Ostelin', 'OsteVit-D'],
+            generic: 'Cholecalciferol (colecalciferol)', type: 'pill', category: 'Vitamins & supplements', unit: 'IU',
+            doses: [1000, 2000, 3000], frequency: 1, halfLife: 15, timeToPeak: 7,
+            penCapacity: 60, pensPerPackage: 1, color: '#facc15',
+            missedDose: {
+                takeWithinDays: 0.4, minGapDays: 0.4,
+                note: 'Take it when you remember, unless it is nearly time for the next dose; then skip it. Never take a double dose. Adults: the upper level is 3200 IU (80 mcg) a day from all sources (NHMRC). The level shown is the stored form (25-hydroxyvitamin D), which builds up over weeks.',
+                sourceLabel: 'NHS — colecalciferol; NHMRC Nutrient Reference Values',
+                sourceUrl: 'https://www.nhs.uk/medicines/colecalciferol/how-and-when-to-take-colecalciferol/',
+            },
+        },
     ];
 
     // categories for the preset picker (new presets carry their own)
@@ -529,7 +564,7 @@
     // 🔴 A preset whose `category` is not in this list renders NOWHERE — the picker
     // groups by CATEGORY_ORDER and simply skips anything else, with no error. Adding
     // a preset and forgetting this line is a silent failure, so do both in one change.
-    const CATEGORY_ORDER = ['GLP-1 & weight', 'Diabetes', 'ADHD', 'Pain', 'HRT — feminising', 'HRT — masculinising', 'Other'];
+    const CATEGORY_ORDER = ['GLP-1 & weight', 'Diabetes', 'ADHD', 'Pain', 'HRT — feminising', 'HRT — masculinising', 'Vitamins & supplements', 'Other'];
     MED_PRESETS.forEach(p => { if (!p.category) p.category = PRESET_CATEGORY_MAP[p.presetId] || 'Other'; });
 
     // What a person is mainly here for: asked at first run, changeable in Settings
@@ -555,7 +590,7 @@
         { id: 'general', label: 'General meds', short: 'General',
           sub: 'Paracetamol, ibuprofen and anything else you take',
           // everyday medicines are in the Pain group; unlike the mode above, pain tracking stays off
-          first: ['Pain'], tracks: { meds: true, weight: false, pain: false } },
+          first: ['Pain', 'Vitamins & supplements'], tracks: { meds: true, weight: false, pain: false } },
     ];
     /** The mode with this id, or null (also for '' and for an id a newer version wrote). */
     const quickMode = id => QUICK_MODES.find(m => m.id === id) || null;
@@ -566,6 +601,25 @@
         if (!mode) return CATEGORY_ORDER.slice();
         const first = mode.first.filter(c => CATEGORY_ORDER.includes(c));
         return first.concat(CATEGORY_ORDER.filter(c => !first.includes(c)));
+    }
+    /** Groups that hold at least one preset, in CATEGORY_ORDER. */
+    const presetCategories = () => CATEGORY_ORDER.filter(c => MED_PRESETS.some(p => p.category === c));
+    /**
+     * Which preset groups the pickers list, in order (the mode's groups first).
+     * settings.presetGroups is the person's choice; missing or empty means all.
+     * Hidden groups are never gone: search covers every group, and "Show all
+     * groups" and the Jump list reach them in one tap.
+     * @param {Settings} settings
+     * @param {string[]|null} [chosen] overrides settings.presetGroups (first run)
+     * @returns {{ shown: string[], hidden: string[] }}
+     */
+    function presetGroupsFor(settings, chosen) {
+        const order = categoryOrderFor(settings && settings.quickMode).filter(c => presetCategories().includes(c));
+        const pick = chosen !== undefined ? chosen : (settings && settings.presetGroups);
+        const set = Array.isArray(pick) && pick.length ? pick : null;
+        return set
+            ? { shown: order.filter(c => set.includes(c)), hidden: order.filter(c => !set.includes(c)) }
+            : { shown: order, hidden: [] };
     }
     /** Choosing a mode for an account that may already hold data: remember it and
      *  switch ON the parts it uses. Nothing is switched off, because a part that is
@@ -1236,7 +1290,10 @@
             : ((typeof med.timeToPeak === 'number' && med.timeToPeak > 0)
                 ? med.timeToPeak * PK.HOURS_PER_DAY : sub.tmaxH);
 
-        const key = [med.id, sub.id, hlH, tmaxH, JSON.stringify(med.release || 0), med.bioavailability || 0].join('|');
+        // Every input the result depends on: the substance's own F and duration too, or
+        // an edit to a user substance stays stale until the page reloads.
+        const key = [med.id, sub.id, hlH, tmaxH, JSON.stringify(med.release || 0), med.bioavailability || 0,
+            sub.bioavailability || 0, sub.durationH || 0].join('|');
         if (_medPkCache.has(key)) return _medPkCache.get(key);
 
         let out = null;
@@ -1561,13 +1618,18 @@
     //   steps,               optional explicit [{dose, count}] (count = number of doses
     //                        taken at that step) — overrides titration estimation
     //   locations,           optional rotation list for injection sites
+    //   weekdays,            optional set weekdays [{day: 'Tuesday', time: 'HH:MM'}]
+    //                        doses land on those days at those times, the
+    //                        newest on or before lastDoseDate, instead of every N days
     // }
     // Returns array of entry objects flagged estimated:true,
     // ordered oldest → newest, ending on lastDoseDate at currentDose.
     // ------------------------------------------------
     function estimateBackfillDoses(opts) {
         const med = opts.med;
-        const freq = Math.max(0.02, opts.frequencyDays || med.frequency || 7);
+        const wdays = (opts.weekdays || []).filter(w => w && DAY_INDEX[w.day] != null);
+        const freq = wdays.length ? 7 / wdays.length
+            : Math.max(0.02, opts.frequencyDays || med.frequency || 7);
         const time = opts.timeOfDay || '09:00';
         const locations = opts.locations || null;
 
@@ -1585,13 +1647,13 @@
             let i = 0;
             for (let d = new Date(startD); d <= endD; d.setDate(d.getDate() + 1)) {
                 for (const sl of slots) {
-                    const ts = new Date(ymd(d) + 'T' + sl.time).getTime();
+                    const ts = clockAt(ymd(d), sl.time).getTime();
                     if (isNaN(ts) || ts > now) continue; // never invent future doses
                     doseLog.push({
                         id: `entry-est-${ts}-${i++}`,
                         medId: med.id,
                         dose: sl.dose,
-                        date: ymd(new Date(ts)), time: sl.time, timestamp: ts,
+                        date: ymd(new Date(ts)), time: hm(new Date(ts)), timestamp: ts,
                         location: locations ? locations[i % locations.length] : null,
                         penId: null,
                         estimated: true,
@@ -1602,9 +1664,10 @@
             return doseLog;
         }
 
-        const lastDose = opts.lastDoseDate ? new Date(opts.lastDoseDate + 'T' + time) : (() => {
+        const lastDose = opts.lastDoseDate ? clockAt(opts.lastDoseDate, time) : (() => {
             const d = new Date(); const [h, m] = time.split(':').map(Number);
-            d.setHours(h || 9, m || 0, 0, 0); return d;
+            // Hour 0 is midnight, not "missing": `h || 9` moved 00:30 to 09:30.
+            d.setHours(Number.isFinite(h) ? h : 9, Number.isFinite(m) ? m : 0, 0, 0); return d;
         })();
 
         // Build the step plan: [{dose, count}] oldest step first.
@@ -1645,12 +1708,28 @@
         // titration plans can otherwise overflow past it.
         const startTs = opts.startDate ? new Date(opts.startDate + 'T00:00').getTime() : -Infinity;
         const totalCount = plan.reduce((a, s) => a + s.count, 0);
+        // Set weekdays: the k-th dose back is the k-th scheduled day back, so the
+        // estimate never drifts off Tuesday and Friday the way 3.5 days would.
+        const weekdayBack = [];
+        if (wdays.length) {
+            const lastDay = new Date((opts.lastDoseDate || ymd(new Date())) + 'T00:00');
+            const nowTs = Date.now();
+            for (let d = new Date(lastDay); weekdayBack.length < totalCount && d.getTime() >= startTs - 86400000; d.setDate(d.getDate() - 1)) {
+                const today = wdays.filter(w => DAY_INDEX[w.day] === d.getDay())
+                    .map(w => { const t = HM_VALID.test(String(w.time)) ? w.time : time; return new Date(ymd(d) + 'T' + t.padStart(5, '0')).getTime(); })
+                    .filter(ts => ts <= nowTs).sort((a, b) => b - a);
+                weekdayBack.push(...today);
+                if (weekdayBack.length > 5000) break;
+            }
+        }
         const doseLog = [];
         let idx = totalCount - 1; // 0 = oldest
         for (let p = plan.length - 1; p >= 0; p--) {
             for (let c = 0; c < plan[p].count; c++) {
-                const ts = lastDose.getTime() - (totalCount - 1 - idx) * freq * 86400000;
-                if (ts < startTs) { idx--; continue; }
+                const k = totalCount - 1 - idx;
+                const ts = wdays.length ? (weekdayBack[k] != null ? weekdayBack[k] : NaN)
+                    : lastDose.getTime() - k * freq * 86400000;
+                if (!Number.isFinite(ts) || ts < startTs) { idx--; continue; }
                 const dt = new Date(ts);
                 doseLog.push({
                     id: `entry-est-${ts}-${idx}`,
@@ -1681,18 +1760,47 @@
     const minsToHm = mins => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(Math.round(mins) % 60).padStart(2, '0')}`;
 
     /**
+     * A local Date from a 'YYYY-MM-DD' and an 'H:MM' or 'HH:MM'. `new Date(date + 'T' +
+     * time)` is Invalid Date for a one-digit hour ("9:05"), which an older stored dose
+     * can carry. A missing or unreadable time is `fallback` (09:00 when not given).
+     * @param {string} dateStr
+     * @param {string} [timeStr]
+     * @param {string} [fallback]
+     */
+    function clockAt(dateStr, timeStr, fallback) {
+        const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''));
+        const t = /^(\d{1,2}):(\d{2})$/.exec(String(timeStr || ''))
+            || /^(\d{1,2}):(\d{2})$/.exec(String(fallback || '09:00')) || [null, '9', '00'];
+        if (!d) return new Date(NaN);
+        return new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3]), Number(t[1]), Number(t[2]), 0, 0);
+    }
+
+    /**
      * Infer the schedule actually being followed, which may not be the one configured.
      * @param {Dose[]} medDoses
      * @param {Med} med
      */
     function detectSchedule(medDoses, med) {
-        const recent = medDoses.filter(s => !s.estimated).slice(0, 14);
+        // Newest first, whatever order the caller passed: the time rule below leans
+        // on the newest doses.
+        const recent = medDoses.filter(s => !s.estimated)
+            .slice().sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, 14);
         if (!recent.length) return { day: null, time: null, times: null };
-        const mins = recent
-            .map(s => { const [h, m] = String(s.time || '09:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); })
-            .sort((a, b) => a - b);
+        const toMins = s => { const [h, m] = String(s.time || '09:00').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+        const mins = recent.map(toMins).sort((a, b) => a - b);
         const median = mins[Math.floor(mins.length / 2)];
-        const time = minsToHm(median);
+        // The time of day follows the newest doses when there are too few for a
+        // median to mean anything, or when the two newest agree with each other and
+        // not with the median: that is a change of habit (a med moved from 5 pm to
+        // the morning), and the upper-middle median kept predicting the old time.
+        const circ = (a, b) => { const d = Math.abs(a - b) % 1440; return Math.min(d, 1440 - d); };
+        let timeMins = median;
+        if (recent.length < 3) timeMins = toMins(recent[0]);
+        else {
+            const a = toMins(recent[0]), b = toMins(recent[1]);
+            if (circ(a, b) <= 90 && circ(a, median) > 180) timeMins = a;
+        }
+        const time = minsToHm(timeMins);
         let day = null;
         const freq = med.frequency || 7;
         if (freq >= 5) {
@@ -1701,6 +1809,14 @@
             const best = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
             // only trust it when it's a real pattern, not a coin flip
             if (best != null && counts[best] >= Math.max(2, Math.ceil(recent.length * 0.4))) day = Number(best);
+            // The same change-of-habit rule as the time of day: when the two newest
+            // doses fall on one weekday, that is the day now (a med moved from Friday to
+            // Tuesday), however many older ones were on the old day. One late dose alone
+            // does not move it.
+            if (recent.length >= 2) {
+                const d0 = new Date(recent[0].timestamp).getDay(), d1 = new Date(recent[1].timestamp).getDay();
+                if (d0 === d1) day = d0;
+            }
         }
         // multi-daily meds (e.g. 2-3× a day stimulants): find the usual time
         // SLOTS by splitting the sorted times-of-day into k groups
@@ -1753,6 +1869,12 @@
         else if (detected.day != null) targetDay = detected.day;
 
         let time = (med.scheduleTime && med.scheduleTime !== 'auto') ? med.scheduleTime : (detected.time || last.time || '09:00');
+        // Set weekdays and a time-of-day period. Both are optional
+        // fields; a med with neither takes exactly the paths below it always took.
+        const daysPlan = getScheduleDays(med);
+        const medPeriod = med.schedulePeriod ? periodById(settings, med.schedulePeriod) : null;
+        const plainTime = time;
+        if (medPeriod) time = medPeriod.remindAt;
 
         // multi-daily slot schedule: user-set slots (with optional per-slot
         // doses, e.g. 23:00 → 10mg) win, detected pattern otherwise
@@ -1761,13 +1883,17 @@
             : (freq < 0.9 && detected.times && detected.times.length >= 2
                 ? detected.times.map(t => ({ time: t, dose: null })) : null);
 
-        const lastDt = new Date(last.date + 'T' + (last.time || '09:00'));
+        const lastDt = clockAt(last.date, last.time);
         let nextDate;
         let usualTimes = null;
         let usualSlots = null;   // same list, but carrying anchors
         let slotDose = null;
         let slotAnchor = null;
         let minGapMs = 0; // weekly branch re-checks the gap after the clock time lands
+        let occPeriod = null;      // the period THIS dose belongs to
+        let following = null;      // the occurrences after it, for reminders
+        let followingPeriods = null;
+        let fixedClock = false;    // the branch already set the exact moment
         if (freq < 0.95 && slotList) {
             // next time-slot after the last dose (e.g. 08:00 / 13:00 / 18:00).
             // A dose up to 90 min EARLY still counts as its slot taken — a
@@ -1791,12 +1917,38 @@
             let slot = near >= 0 ? slots[near + 1] : slots.find(sl => sl.mins > lastMins + 15);
             nextDate = new Date(lastDt);
             if (!slot) { slot = slots[0]; nextDate.setDate(nextDate.getDate() + 1); }
+            // Set weekdays with several times a day: only the listed days have
+            // slots, so a day off the list moves on to the next listed day's first slot.
+            if (daysPlan.length) {
+                const onDays = new Set(daysPlan.map(e => DAY_INDEX[e.day]));
+                if (!onDays.has(nextDate.getDay())) {
+                    slot = slots[0];
+                    for (let i = 0; i < 7 && !onDays.has(nextDate.getDay()); i++) nextDate.setDate(nextDate.getDate() + 1);
+                }
+            }
             nextDate.setHours(Math.floor(slot.mins / 60), slot.mins % 60, 0, 0);
             time = minsToHm(slot.mins);
             slotDose = slot.dose;
             slotAnchor = slot.anchor;
             usualTimes = slots.map(sl => minsToHm(sl.mins));
             usualSlots = slots.map(sl => ({ time: minsToHm(sl.mins), anchor: sl.anchor }));
+        } else if (daysPlan.length || (medPeriod && freq >= 0.75 && freq <= 1.25)) {
+            // Set weekdays, or a daily med taken in a period: walk the schedule's own
+            // occurrences instead of adding an interval, so the day never drifts the
+            // way "every 3.5 days" does.
+            const gapDays = med.missedDose && med.missedDose.minGapDays;
+            const occ = nextScheduledOccurrence(med, settings, last, lastDt.getTime(),
+                gapDays > 0 ? gapDays * 86400000 : 0, plainTime, medDoses[1] || null);
+            if (occ) {
+                nextDate = new Date(occ.due);
+                time = hm(nextDate);
+                occPeriod = occ.period;
+                following = occ.following;
+                followingPeriods = occ.followingPeriods;
+                fixedClock = true;
+            } else {
+                nextDate = addDays(lastDt, Math.max(1, Math.round(freq)));
+            }
         } else if (targetDay != null && freq >= 5) {
             // first occurrence of the usual weekday that keeps the minimum gap;
             // beyond-weekly meds (e.g. fortnightly) aim near the full interval
@@ -1811,8 +1963,18 @@
         } else {
             nextDate = new Date(lastDt.getTime() + freq * 86400000);
             if (freq < 0.95) time = hm(nextDate); // sub-daily: clock follows the interval
+            else if (Math.abs(freq - Math.round(freq)) > 0.01 && !medPeriod
+                && !(med.scheduleTime && med.scheduleTime !== 'auto')) {
+                // Not a whole number of days (3.5): the interval keeps its own
+                // clock, Mon 09:00 -> Thu 21:00 -> Mon 09:00. Snapping it to the usual
+                // time made it 3 days, then 3 again, and the weekday drifted. Whole-day
+                // intervals still snap to the usual time below; a clock time the person
+                // set, or a period, still wins.
+                time = hm(nextDate);
+                fixedClock = true;
+            }
         }
-        if (!usualTimes) {
+        if (!usualTimes && !fixedClock) {
             const [th, tm] = time.split(':').map(Number);
             // Hour 0 is midnight, not "missing": `th || 9` moved every dose due between
             // 00:00 and 00:59 to nine in the morning.
@@ -1821,6 +1983,14 @@
             // a few hours (Sat 10:30 dose → Tue 09:00 = 70.5h < 72h) — skip
             // to the following usual weekday instead
             if (minGapMs && nextDate.getTime() - lastDt.getTime() < minGapMs) nextDate.setDate(nextDate.getDate() + 7);
+            // A period on an interval med (every 2 days, in the morning): the reminder
+            // is at the period's remind-at time, never before the minimum gap is up.
+            if (medPeriod) {
+                occPeriod = medPeriod;
+                const gapDays = med.missedDose && med.missedDose.minGapDays;
+                const gapAt = lastDt.getTime() + (gapDays > 0 ? gapDays * 86400000 : 0);
+                if (nextDate.getTime() < gapAt) { nextDate = new Date(gapAt); time = hm(nextDate); }
+            }
         }
 
         const locs = (settings && settings.shotLocations && settings.shotLocations.length) ? settings.shotLocations : DEFAULT_LOCATIONS;
@@ -1836,14 +2006,31 @@
                 : (med.preferredNextDose != null ? med.preferredNextDose : last.dose),
             location: nextLoc,
             // the usual-weekday chip only means something for weekly-ish meds
-            usualDay: targetDay != null && freq >= 5 ? DAY_NAMES[targetDay] : null,
+            // (a set-weekday schedule names its one day here, or none: `usualDays` has the list)
+            usualDay: daysPlan.length ? (new Set(daysPlan.map(e => e.day)).size === 1 ? daysPlan[0].day : null)
+                : targetDay != null && freq >= 5 ? DAY_NAMES[targetDay] : null,
             usualTimes,
             // `anchor` names THIS dose ("before bed"); `usualSlots` is usualTimes
             // with the anchors attached. usualTimes is kept as-is so nothing that already
             // reads it has to change — the anchored list is additive.
             anchor: slotAnchor,
             usualSlots,
+            // All additive. `period` is the time-of-day period this dose
+            // is in ({id, name, start, end, remindAt}), `periodName` its name; `date`
+            // is then its remind-at moment (or later, if the minimum gap is not up by
+            // then). `usualDays` lists a set-weekday schedule ("Mon morning, Thu
+            // night"); `following` the reminder times of the next occurrences after
+            // this one. All null for a med with neither weekdays nor a period.
+            period: occPeriod,
+            periodName: occPeriod ? occPeriod.name : null,
+            usualDays: daysPlan.length ? daysPlan.map(e => {
+                const p = e.period ? periodById(settings, e.period) : null;
+                return { day: e.day, period: p, time: p ? p.remindAt : (e.time || null) };
+            }) : null,
+            following,
+            followingPeriods,
             scheduleSource: (med.scheduleDay && med.scheduleDay !== 'auto') || (med.scheduleTime && med.scheduleTime !== 'auto') || userSlots.length >= 2
+                || daysPlan.length || medPeriod
                 ? 'user'
                 : (detected.day != null || detected.times || detected.time ? 'auto' : null),
         };
@@ -1982,13 +2169,16 @@
 
     /**
      * How a slot should read to the user: "before bed (22:30)", or just the time.
-     * @param {{time:string, anchor?:string}} slot
+     * @param {{time:string, anchor?:string, periodName?:string|null}} slot
      */
     function slotLabel(slot, settings) {
         if (!slot) return '';
         const t = fmtTimeStr(slot.time, settings);
         const a = anchorLabel(slot.anchor);
-        return a ? `${a} (${t})` : t;
+        if (a) return `${a} (${t})`;
+        // a next-dose prediction in a period reads "Night (9:00 pm)"
+        const p = slot.periodName ? String(slot.periodName) : '';
+        return p ? `${p} (${t})` : t;
     }
 
     function getScheduleSlots(med) {
@@ -2009,6 +2199,304 @@
             }
             return null;
         }).filter(Boolean);
+    }
+
+    /* ─────────────────────── time-of-day periods ───────────────────────
+     *
+     * A period is a named clock range with its own reminder time: Morning is
+     * 00:00-12:00, reminded at 09:00. Its jobs are WHEN THE REMINDER FIRES and what
+     * the next dose is called ("Thursday · Night"); the range decides which period a
+     * logged dose counts as (a dose at 07:00 fills the Morning one). It does NOT make
+     * a dose late: lateness keeps the med's own rule (lateDoseStatus), counted from
+     * the remind-at time. The med's minimum gap still holds: no reminder before it.
+     *
+     * Kept in `settings.periods`, so they sync, and a person can rename them, move
+     * their ranges, add and remove them. An end at or before the start crosses
+     * midnight (22:00-06:00); '24:00' is the end of the day. A med that names a
+     * period that no longer exists falls back to its plain time.
+     */
+    const DEFAULT_PERIODS = [
+        { id: 'morning', name: 'Morning', start: '00:00', end: '12:00', remindAt: '09:00' },
+        { id: 'night', name: 'Night', start: '12:00', end: '24:00', remindAt: '21:00' },
+    ];
+    const HM_VALID = /^([01]?\d|2[0-3]):[0-5]\d$/;
+    const hmMins = s => { const [h, m] = String(s).split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+
+    /**
+     * A clean copy of a periods list: unknown shapes dropped, names trimmed to 40
+     * characters, ids unique. Not an array at all means the defaults.
+     * @param {any} list
+     * @returns {Period[]}
+     */
+    function cleanPeriods(list) {
+        if (!Array.isArray(list)) return DEFAULT_PERIODS.map(p => Object.assign({}, p));
+        const seen = new Set();
+        const out = [];
+        for (const p of list) {
+            if (!p || typeof p !== 'object') continue;
+            const id = String(p.id || '');
+            if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || seen.has(id)) continue;
+            const name = String(p.name == null ? '' : p.name).trim().slice(0, 40);
+            const end = p.end === '24:00' ? '24:00' : String(p.end || '');
+            if (!name || !HM_VALID.test(String(p.start)) || !(end === '24:00' || HM_VALID.test(end))
+                || !HM_VALID.test(String(p.remindAt))) continue;
+            seen.add(id);
+            out.push({ id, name, start: String(p.start), end, remindAt: String(p.remindAt) });
+        }
+        return out;
+    }
+    /** The periods in use. @returns {Period[]} */
+    function periodsOf(settings) {
+        return cleanPeriods(settings && settings.periods);
+    }
+    /** @returns {Period|null} */
+    function periodById(settings, id) {
+        if (!id) return null;
+        return periodsOf(settings).find(p => p.id === id) || null;
+    }
+    /**
+     * Where one period falls on one calendar day: its range and its reminder. A range
+     * that crosses midnight ends the next day, and a reminder before its start (22:00-
+     * 06:00, reminded at 01:00) is on the next day too.
+     * @param {Period} p
+     * @param {Date} day  any moment of that day
+     */
+    function periodSpan(p, day) {
+        const at = (mins, plusDays) => {
+            const d = new Date(day); d.setHours(0, 0, 0, 0);
+            if (plusDays) d.setDate(d.getDate() + plusDays);
+            d.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
+            return d.getTime();
+        };
+        const s = hmMins(p.start), e = p.end === '24:00' ? 1440 : hmMins(p.end), r = hmMins(p.remindAt);
+        const wraps = e <= s;
+        return {
+            start: at(s, 0),
+            end: e === 1440 ? at(0, 1) : at(e, wraps ? 1 : 0),
+            remind: at(r, wraps && r < s ? 1 : 0),
+        };
+    }
+    /**
+     * The period a moment falls in, or null.
+     * @param {number|Date} ts
+     * @returns {Period|null}
+     */
+    function periodAt(ts, settings) {
+        const t = new Date(ts).getTime();
+        for (const p of periodsOf(settings)) {
+            for (const back of [0, -1]) {   // yesterday's range may run past midnight
+                const day = new Date(t); day.setDate(day.getDate() + back);
+                const sp = periodSpan(p, day);
+                if (t >= sp.start && t < sp.end) return p;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A med's set-weekday schedule, cleaned: `[{day, period?, time?}]`,
+     * Sunday first. Each day may carry a period id or a clock time; with neither it
+     * follows the med's own period or time.
+     * @param {Med} med
+     * @returns {ScheduleDay[]}
+     */
+    function getScheduleDays(med) {
+        if (!med || !Array.isArray(med.scheduleDays)) return [];
+        return med.scheduleDays.map(e => {
+            if (!e || DAY_INDEX[e.day] == null) return null;
+            /** @type {ScheduleDay} */
+            const out = { day: e.day };
+            if (typeof e.period === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(e.period)) out.period = e.period;
+            else if (HM_VALID.test(String(e.time || ''))) out.time = e.time;
+            return out;
+        }).filter(Boolean).sort((a, b) => DAY_INDEX[a.day] - DAY_INDEX[b.day]);
+    }
+
+    /**
+     * Every scheduled occurrence of a set-weekday or period med between two moments,
+     * in order: its range, its reminder and its period.
+     *   A day with a period: that period's range and remind-at time.
+     *   A day with a clock time (or none, following the med's time): the whole
+     *   calendar day, reminded at that time.
+     * @returns {Array<{day:string, start:number, end:number, remind:number, period:Period|null}>}
+     */
+    function scheduleOccurrences(med, settings, fromTs, toTs, fallbackTime) {
+        let entries = getScheduleDays(med);
+        const medPeriod = med.schedulePeriod ? periodById(settings, med.schedulePeriod) : null;
+        if (!entries.length && medPeriod) entries = DAY_NAMES.map(day => ({ day, period: medPeriod.id }));
+        const out = [];
+        if (!entries.length) return out;
+        const byId = {};
+        periodsOf(settings).forEach(p => { byId[p.id] = p; });
+        const d = new Date(fromTs); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 1);
+        for (; d.getTime() <= toTs; d.setDate(d.getDate() + 1)) {
+            for (const e of entries) {
+                if (DAY_INDEX[e.day] !== d.getDay()) continue;
+                const p = (e.period && byId[e.period]) || (!e.time && medPeriod) || null;
+                if (p) {
+                    out.push(Object.assign({ day: ymd(d), period: p }, periodSpan(p, d)));
+                } else {
+                    const t = e.time || fallbackTime || '09:00';
+                    const start = new Date(d).getTime();
+                    const end = addDays(d, 1).getTime();
+                    const r = new Date(d); r.setHours(Math.floor(hmMins(t) / 60), hmMins(t) % 60, 0, 0);
+                    out.push({ day: ymd(d), start, end, remind: r.getTime(), period: null });
+                }
+            }
+        }
+        return out.sort((a, b) => a.start - b.start || a.remind - b.remind);
+    }
+
+    /* ───────── does a dose answer a scheduled dose? (shared) ─────────
+     *
+     * nextScheduledOccurrence (which dose did the last one fill) and missedDoses (was
+     * this expected dose answered) used to decide this each in their own way, and a
+     * Night dose logged after midnight came out as Wednesday's in one and Thursday's in
+     * the other. Both now read the same two rules: a reminder key names the dose whose
+     * REMINDER falls on the key's day, and a dose answers an expected one when it was
+     * logged no later than that one's late window.
+     */
+
+    /**
+     * Does this dose's reminder key name the dose reminded on `dayStr`? Keys are
+     * `dose:<med>:<YYYY-MM-DD>` or `dose:<med>:<YYYY-MM-DD>:<HH:MM>` (doseSlotKey), the
+     * day being the reminder's own day.
+     * @param {Dose} dose
+     * @param {Med} med
+     * @param {string} dayStr 'YYYY-MM-DD'
+     */
+    function keyNamesDay(dose, med, dayStr) {
+        const key = dose && typeof dose.notifKey === 'string' ? dose.notifKey : '';
+        if (!key || !dayStr) return false;
+        const pre = `dose:${med.id}:${dayStr}`;
+        return key === pre || key.startsWith(pre + ':');
+    }
+
+    /**
+     * How long after it is due a dose still counts as THAT dose: half the time to the
+     * dose after it, at least 90 minutes, at least the rest of its day for a med taken
+     * daily or less often (the whole-day rule lateDoseStatus uses), and longer when the
+     * med's missed-dose guidance allows taking it later (never past the dose after it).
+     * @param {Med} med
+     * @param {number} dueTs
+     * @param {number} nextDueTs  when the dose after it is due; NaN when not known
+     * @returns {number} ms
+     */
+    function lateWindowMs(med, dueTs, nextDueTs) {
+        const DAY = 86400000;
+        const gap = nextDueTs > dueTs ? nextDueTs - dueTs : freqOf(med) * DAY;
+        let late = Math.max(90 * 60000, gap / 2);
+        if (gap >= 18 * 3600000) {
+            const dayEnd = new Date(dueTs); dayEnd.setHours(23, 59, 59, 999);
+            late = Math.max(late, dayEnd.getTime() - dueTs);
+        }
+        const tw = med.missedDose && Number(med.missedDose.takeWithinDays) > 0 ? Number(med.missedDose.takeWithinDays) * DAY : 0;
+        if (tw > late) late = Math.min(tw, gap);
+        return late;
+    }
+
+    /**
+     * Does `dose` answer the dose due at `dueTs`, for a walk that takes doses in
+     * order (missedDoses)? Its key names that day, or it was logged by the end of the
+     * late window. (Early doses count: the walk has already given every earlier
+     * expected dose its own.)
+     */
+    function answersDue(dose, med, dueTs, nextDueTs) {
+        if (!dose) return false;
+        return keyNamesDay(dose, med, ymd(new Date(dueTs)))
+            || Number(dose.timestamp) <= dueTs + lateWindowMs(med, dueTs, nextDueTs);
+    }
+
+    /**
+     * The next occurrence still to take, after the one the last dose filled.
+     *
+     * Which one did the last dose fill? The one its reminder key names (matched by the
+     * occurrence's REMINDER day, as doseSlotKey files it: a 22:00-06:00 period reminded
+     * at 01:00 is keyed by the next calendar day), else the one whose range holds it,
+     * else the one whose range ended most recently, if the dose is inside its late
+     * window and the dose before it had not already answered it (a Night dose at 00:30
+     * is last night's), else one on the same calendar day (a patch changed at 11:00 on
+     * its Thursday-night day is Thursday's), else the nearest. The minimum gap then
+     * moves the reminder later if it is not up by the remind-at time; when it would
+     * not be up until after the occurrence after that one, this one is passed over.
+     * @param {Med} med
+     * @param {Object} settings
+     * @param {Dose} last
+     * @param {number} lastTs
+     * @param {number} gapMs
+     * @param {string} fallbackTime
+     * @param {Dose|null} [prev]  the dose before `last`, if any
+     * @returns {{due:number, period:Period|null, day:string, following:number[], followingPeriods:Array<Period|null>}|null}
+     */
+    function nextScheduledOccurrence(med, settings, last, lastTs, gapMs, fallbackTime, prev) {
+        const span = Math.max(16, Math.ceil(gapMs / 86400000) + 16) * 86400000;
+        const occ = scheduleOccurrences(med, settings, lastTs - 9 * 86400000, lastTs + span, fallbackTime);
+        if (!occ.length) return null;
+        const windowEnd = i => occ[i].remind + lateWindowMs(med, occ[i].remind, occ[i + 1] ? occ[i + 1].remind : NaN);
+        let filled = -1;
+        if (last && typeof last.notifKey === 'string' && last.notifKey) {
+            let best = Infinity;
+            occ.forEach((o, i) => {
+                if (keyNamesDay(last, med, ymd(new Date(o.remind))) && Math.abs(o.remind - lastTs) < best) {
+                    best = Math.abs(o.remind - lastTs); filled = i;
+                }
+            });
+        }
+        if (filled < 0) {
+            for (let i = 0; i < occ.length; i++) if (lastTs >= occ[i].start && lastTs < occ[i].end) filled = i;
+        }
+        if (filled < 0) {
+            // the occurrence that ended most recently, while still in its late window
+            let j = -1;
+            for (let i = 0; i < occ.length; i++) if (occ[i].end <= lastTs && (j < 0 || occ[i].end >= occ[j].end)) j = i;
+            if (j >= 0 && lastTs <= windowEnd(j)) {
+                // …unless the dose before this one was already for it: it came after the
+                // occurrence before it could still be answered (or after this one began)
+                const prevTs = prev && Number(prev.timestamp) < lastTs ? Number(prev.timestamp) : -Infinity;
+                const answeredBy = j > 0 ? Math.min(windowEnd(j - 1), occ[j].start) : occ[j].start;
+                if (!(prevTs > answeredBy)) filled = j;
+            }
+        }
+        if (filled < 0) {
+            const lastDay = ymd(new Date(lastTs));
+            let best = Infinity;
+            occ.forEach((o, i) => { if (o.day === lastDay && Math.abs(o.remind - lastTs) < best) { best = Math.abs(o.remind - lastTs); filled = i; } });
+        }
+        if (filled < 0) {
+            let best = Infinity;
+            occ.forEach((o, i) => {
+                const dist = lastTs < o.start ? o.start - lastTs : lastTs - o.end;
+                if (dist < best) { best = dist; filled = i; }
+            });
+        }
+        const rest = occ.slice(filled + 1);
+        const gapAt = lastTs + gapMs;
+        for (let i = 0; i < rest.length; i++) {
+            const nxt = rest[i + 1];
+            if (gapMs && nxt && gapAt > nxt.remind) continue;
+            return {
+                due: Math.max(rest[i].remind, gapAt),
+                period: rest[i].period,
+                day: rest[i].day,
+                following: rest.slice(i + 1, i + 3).map(o => o.remind),
+                followingPeriods: rest.slice(i + 1, i + 3).map(o => o.period),
+            };
+        }
+        return null;
+    }
+
+    /**
+     * A set-weekday schedule in words: "Mon Morning, Thu Night" or "Tue, Fri 8:00 am".
+     * @param {Array<{day:string, period?:Period|null, time?:string|null}>} usualDays
+     *   a predictNextDose() result's `usualDays`
+     */
+    function fmtScheduleDays(usualDays, settings) {
+        if (!Array.isArray(usualDays) || !usualDays.length) return '';
+        return usualDays.map(e => {
+            const d = String(e.day || '').slice(0, 3);
+            if (e.period && e.period.name) return `${d} ${e.period.name}`;
+            return e.time ? `${d} ${fmtTimeStr(e.time, settings)}` : d;
+        }).join(', ');
     }
 
     /**
@@ -2107,26 +2595,150 @@
         const used = new Set();
         const out = [];
 
+        // A dose logged from a reminder or the Due now list names its slot in its key
+        // ("dose:<med>:<day>:<HH:MM>"). That one answers the slot it names, however
+        // late it was taken, and no other slot may claim it by nearness.
+        const slotTimes = new Set(sorted.map(sl => minsToHm(sl.mins)));
+        const keyPrefix = `dose:${med.id}:`;
+        /** @type {Map<string, any>} 'YYYY-MM-DD HH:MM' -> the dose that names it */
+        const keyed = new Map();
+        for (const s of doseLog) {
+            const k = typeof s.notifKey === 'string' && s.notifKey.startsWith(keyPrefix) ? s.notifKey.slice(keyPrefix.length) : '';
+            const m = /^(\d{4}-\d{2}-\d{2}):(\d{1,2}):(\d{2})$/.exec(k);
+            if (!m) continue;
+            const t = minsToHm(Number(m[2]) * 60 + Number(m[3]));
+            if (slotTimes.has(t) && !keyed.has(`${m[1]} ${t}`)) keyed.set(`${m[1]} ${t}`, s);
+        }
+        const reserved = new Set(Array.from(keyed.values()).map(s => s.id));
+
+        // Set weekdays: only the listed days have slots.
+        const daysPlan = getScheduleDays(med);
+        const onDays = daysPlan.length ? new Set(daysPlan.map(e => DAY_INDEX[e.day])) : null;
+
         for (let d = days; d >= 0; d--) {
             const day = addDays(startOfToday, -d);
             const ymdStr = ymd(day);
+            if (onDays && !onDays.has(day.getDay())) continue;
             for (let i = 0; i < sorted.length; i++) {
                 const sl = sorted[i];
                 const slotTs = new Date(day).setHours(Math.floor(sl.mins / 60), sl.mins % 60, 0, 0);
                 // Not yet due, and not before they started taking it.
                 if (slotTs > now || slotTs < firstDose) continue;
 
+                const named = keyed.get(`${ymdStr} ${minsToHm(sl.mins)}`);
+                if (named) { used.add(named.id); continue; }
+
                 const tol = tolFor(i);
                 // nearest unconsumed dose to THIS slot, within its tolerance
                 let best = null, bestGap = Infinity;
                 for (const s of doseLog) {
-                    if (used.has(s.id)) continue;
+                    if (used.has(s.id) || reserved.has(s.id)) continue;
                     const gap = Math.abs(s.timestamp - slotTs);
                     if (gap <= tol && gap < bestGap) { best = s; bestGap = gap; }
                 }
                 if (best) { used.add(best.id); continue; }
                 out.push({ date: ymdStr, time: sl.time, anchor: sl.anchor || null, dose: sl.dose, ts: slotTs });
             }
+        }
+        return out;
+    }
+
+    /**
+     * Scheduled doses in the recent past with nothing logged against them, for ANY
+     * scheduled med: two or more set times a day (handed to missedSlots), set
+     * weekdays and periods, daily, weekly and every-N-days.
+     *
+     * The expected doses are the ones the app itself would have predicted: walk
+     * predictNextDose forward from the log as it stood, the way the chart draws the
+     * doses still to come. Each step either finds the next logged dose (or skip) and
+     * moves on from it, or, when nothing was logged by the time the expected dose was
+     * too late to be that one, counts it missed and moves on from the expected time.
+     * So a late dose answers the dose it was late for, never the next one, and a skip
+     * answers its dose like a real one.
+     *
+     * How late is still "that dose": half the time to the dose after it, at least 90
+     * minutes, at least the rest of its day for a med taken daily or less often (the
+     * same whole-day rule as lateDoseStatus), and longer when the med's missed-dose
+     * guidance allows taking it later than that (never past the dose after it). A dose
+     * whose reminder key names that day answers it however late it was.
+     *
+     * The dose that is due now, or still inside that window, is NOT listed: nothing is
+     * known about it yet, and the Due now list offers it. Nothing before the first
+     * real dose is missed; PRN, stopped and dose-less meds have nothing missed.
+     *
+     * @param {Med} med
+     * @param {Dose[]} medDoses   this med's doses with its skips (Store.scheduleDoses)
+     * @param {{days?:number, toleranceMin?:number, now?:number, settings?:any}} [opts]
+     *   `days` how far back to look (default 7, counted from the start of today);
+     *   `settings` for the time-of-day periods (the defaults without it)
+     * @returns {Array<{date:string, time:string, anchor:string|null, periodName?:string|null, dose:number|null, ts:number}>}
+     *   oldest first; `slotLabel` reads each one ("Night (21:00)")
+     */
+    function missedDoses(med, medDoses, opts) {
+        opts = opts || {};
+        if (!med || isPRN(med) || med.stoppedAt) return [];
+        // Two or more set times a day: the per-slot rules (missedSlots). One set time is
+        // a once-daily med (predictNextDose reads it the same way): walked below, so a
+        // dose two hours late still counts as that day's.
+        const slots = getScheduleSlots(med);
+        if (slots.length >= 2) return missedSlots(med, medDoses, opts);
+        const oneAnchor = slots.length === 1 && slots[0].anchor ? slots[0].anchor : null;
+        const now = opts.now != null ? opts.now : Date.now();
+        const days = opts.days != null ? opts.days : 7;
+        const settings = opts.settings || {};
+        const log = (medDoses || []).filter(s => s && Number(s.timestamp) > 0)
+            .slice().sort((a, b) => a.timestamp - b.timestamp);
+        // the first dose is the start, so a log of only skips has nothing to go on
+        if (!log.length || log.every(s => s.skipped)) return [];
+
+        const startOfToday = new Date(now); startOfToday.setHours(0, 0, 0, 0);
+        const from = addDays(startOfToday, -days).getTime();
+        // The log as it stood when the window opened: every dose before it, or just the
+        // first one when they all fall inside it.
+        let k = 0;
+        while (k < log.length && log[k].timestamp < from) k++;
+        if (k === 0) k = 1;
+        const list = log.slice(0, k).reverse();    // newest first, as predictNextDose wants
+        const rest = log.slice(k);                 // still to be met, oldest first
+        const placeholder = (ts, nd) => {
+            const dt = new Date(ts);
+            return {
+                id: `missed:${med.id}:${ts}`, medId: med.id, timestamp: ts, date: ymd(dt), time: hm(dt),
+                dose: nd.dose, location: nd.location || null, penId: null,
+                estimated: true, missed: true,
+            };
+        };
+        const out = [];
+        let nd = predictNextDose(med, list, settings);
+        for (let step = 0; step < 1000 && nd && nd.date; step++) {
+            const due = new Date(nd.date).getTime();
+            // a schedule that does not move on would loop for ever: stop instead
+            if (!(due > list[0].timestamp)) break;
+            if (due > now) break;               // not due yet: nothing after it can be missed
+            const miss = placeholder(due, nd);
+            const after = predictNextDose(med, /** @type {Dose[]} */ ([miss]).concat(list), settings);
+            const afterTs = after && after.date ? new Date(after.date).getTime() : NaN;
+            // the same late window and key rule nextScheduledOccurrence uses
+            const late = lateWindowMs(med, due, afterTs);
+            const next = rest[0];
+            const dueDay = ymd(new Date(due));
+            if (next && answersDue(next, med, due, afterTs)) {
+                // answered (early, on time, late, or skipped): carry on from that dose
+                list.unshift(rest.shift());
+                nd = predictNextDose(med, list, settings);
+                continue;
+            }
+            // nothing yet, and there is still time for it: this is the dose due now
+            if (due + late > now) break;
+            if (due >= from) {
+                out.push({
+                    date: dueDay, time: hm(new Date(due)), anchor: nd.anchor || oneAnchor,
+                    periodName: nd.periodName || null,
+                    dose: nd.dose != null && Number(nd.dose) > 0 ? Number(nd.dose) : null, ts: due,
+                });
+            }
+            list.unshift(miss);
+            nd = after;
         }
         return out;
     }
@@ -2422,9 +3034,11 @@
         isPRN, freqOf, orderMedsForPicker, medPeakHours, doseSlotKey,
         inferContainersFromDoses, estimateBackfillDoses, predictNextDose,
         detectSchedule, lateDoseStatus, niceStep, DAY_NAMES,
-        SCHEDULE_ANCHORS, anchorLabel, slotLabel, missedSlots, withSkips,
+        SCHEDULE_ANCHORS, anchorLabel, slotLabel, missedSlots, missedDoses, withSkips,
+        DEFAULT_PERIODS, cleanPeriods, periodsOf, periodById, periodAt, periodSpan,
+        getScheduleDays, scheduleOccurrences, fmtScheduleDays,
         fmtDur, fmtFreq, fmtAmount, fmtDoseUnit, isCountableUnit, CATEGORY_ORDER, getScheduleSlots,
-        QUICK_MODES, quickMode, categoryOrderFor, applyQuickMode,
+        QUICK_MODES, quickMode, categoryOrderFor, applyQuickMode, presetCategories, presetGroupsFor,
         RECONCILABLE, presetDiff,
         containerName, containerPlural, levelExtremes, fmtDoseCount, doseBreakdown,
     };

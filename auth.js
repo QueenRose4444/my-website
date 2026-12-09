@@ -269,6 +269,11 @@
 
     this.isRefreshingToken = false;
     this.refreshSubscribers = [];
+    // A refresh that failed for a reason other than "this session is over" (offline,
+    // a 5xx, a 429) keeps the tokens and is tried again: after this delay, which
+    // doubles up to five minutes, or as soon as the browser is back online.
+    this._refreshRetryMs = 0;
+    this._refreshRetryTimer = null;
 
     var self = this;
     global.addEventListener('storage', function (event) {
@@ -288,6 +293,12 @@
         }
       }
     });
+
+    if (typeof global.addEventListener === 'function') {
+      global.addEventListener('online', function () {
+        if (self._refreshRetryTimer !== null && self.isLoggedIn()) self._retryRefreshNow();
+      });
+    }
 
     this._log('AuthManagerWip initialized', { appName: appName, environment: environment, kdf: preferredKdfParams().kdf });
   }
@@ -512,6 +523,131 @@
     return data;
   };
 
+  /*
+   * Refreshing the session.
+   *
+   * Only a 401 or 403 from the refresh endpoint means the session is over. Anything
+   * else (no network, a 5xx, a 429) says nothing about the session, so the tokens are
+   * KEPT and the refresh is tried again later. Logging out on those left a phone that
+   * lost signal for a moment signed out, with nothing syncing and its reminder
+   * schedule never re-uploaded.
+   *
+   * Every tab of the site shares one pair of tokens in localStorage, and the server
+   * rotates the refresh token on every use. So a refresh:
+   *   - runs under a navigator.locks lock where the browser has one, so two tabs never
+   *     refresh at once; a tab that waited for the lock and finds a fresh session
+   *     already stored by the other simply adopts it;
+   *   - always sends the token as it is in storage NOW, not as this tab last saw it;
+   *   - before logging out on a 401/403, reads storage again: if another tab stored a
+   *     different token meanwhile, that one is adopted instead.
+   * Browsers without the lock still work: the server answers a token used twice within
+   * a few seconds with the same new pair.
+   */
+  var REFRESH_LOCK = 'rosestuffs-auth-refresh:';
+  var REFRESH_RETRY_MIN_MS = 15000;
+  var REFRESH_RETRY_MAX_MS = 300000;
+
+  AuthManagerWip.prototype._readStored = function () {
+    return {
+      authToken: localStorage.getItem(this.authStoragePrefix + 'authToken'),
+      refreshToken: localStorage.getItem(this.authStoragePrefix + 'refreshToken'),
+    };
+  };
+
+  /** Take over a session another tab stored, when it is one this tab does not hold. */
+  AuthManagerWip.prototype._adoptStored = function (stored) {
+    this.authToken = stored.authToken;
+    this.refreshToken = stored.refreshToken;
+    this.currentUser = stored.authToken ? this._decodeJwtPayload(stored.authToken) : null;
+    return true;
+  };
+
+  AuthManagerWip.prototype._withRefreshLock = function (fn) {
+    var nav = global.navigator;
+    if (nav && nav.locks && typeof nav.locks.request === 'function') {
+      return nav.locks.request(REFRESH_LOCK + this.authStoragePrefix, fn);
+    }
+    return fn();
+  };
+
+  /** @returns {Promise<'ok'|'ended'|'later'>} */
+  AuthManagerWip.prototype._refreshOnce = async function (heldAccessToken) {
+    var stored = this._readStored();
+    if (!stored.refreshToken) {
+      // Signed out in another tab while this one waited.
+      this.authToken = null;
+      this.refreshToken = null;
+      this.currentUser = null;
+      return 'ended';
+    }
+    // Another tab refreshed while this one waited for the lock: use its session.
+    if (stored.authToken && stored.authToken !== heldAccessToken && !this.isTokenExpired(stored.authToken)) {
+      this._adoptStored(stored);
+      return 'ok';
+    }
+
+    var sent = stored.refreshToken;
+    var out;
+    try {
+      out = await this._postJson(this.endpoints.refresh, { refreshToken: sent, audience: this.audience });
+    } catch (error) {
+      this._log('Token refresh could not reach the server; keeping the session.', error && error.message);
+      return 'later';
+    }
+
+    if (out.res.ok && out.data && out.data.accessToken && out.data.refreshToken) {
+      this._storeSession(out.data);
+      return 'ok';
+    }
+
+    var status = out.res.status;
+    if (status === 401 || status === 403) {
+      // The token this tab sent is dead. If another tab has stored a different one in
+      // the meantime, the session lives on there: take it rather than signing out.
+      var now = this._readStored();
+      if (now.refreshToken && now.refreshToken !== sent) {
+        this._adoptStored(now);
+        return 'ok';
+      }
+      return 'ended';
+    }
+
+    // 429, 5xx, or anything else: nothing is known about the session.
+    this._log('Token refresh failed with ' + status + '; keeping the session and trying again later.');
+    this._nextRetryHint = out.res.headers && typeof out.res.headers.get === 'function'
+      ? Number(out.res.headers.get('Retry-After')) * 1000 : NaN;
+    return 'later';
+  };
+
+  AuthManagerWip.prototype._scheduleRefreshRetry = function () {
+    var self = this;
+    var hint = this._nextRetryHint;
+    this._nextRetryHint = NaN;
+    this._refreshRetryMs = this._refreshRetryMs
+      ? Math.min(this._refreshRetryMs * 2, REFRESH_RETRY_MAX_MS)
+      : REFRESH_RETRY_MIN_MS;
+    var wait = Number.isFinite(hint) && hint > 0 ? Math.min(Math.max(hint, REFRESH_RETRY_MIN_MS), REFRESH_RETRY_MAX_MS) : this._refreshRetryMs;
+    if (this._refreshRetryTimer !== null) clearTimeout(this._refreshRetryTimer);
+    this._refreshRetryTimer = setTimeout(function () { self._retryRefreshNow(); }, wait);
+    global.dispatchEvent(new CustomEvent('auth:refresh-deferred', { detail: { retryInMs: wait } }));
+  };
+
+  AuthManagerWip.prototype._retryRefreshNow = function () {
+    if (this._refreshRetryTimer !== null) clearTimeout(this._refreshRetryTimer);
+    this._refreshRetryTimer = null;
+    if (!this.isLoggedIn()) return;
+    var self = this;
+    this.attemptRefreshToken().then(function (ok) {
+      if (ok) global.dispatchEvent(new CustomEvent('auth:session-restored', { detail: { user: self.currentUser } }));
+    });
+  };
+
+  /**
+   * @returns {Promise<boolean>} true when this tab now holds a fresh session. False
+   * either because the session is over (then this tab is logged out) or because the
+   * server could not be asked just now (then the tokens are kept, `isLoggedIn()` stays
+   * true and a retry is scheduled).
+   */
   AuthManagerWip.prototype.attemptRefreshToken = async function () {
     this.refreshToken = localStorage.getItem(this.authStoragePrefix + 'refreshToken');
     if (!this.refreshToken) return false;
@@ -522,24 +658,30 @@
     }
 
     this.isRefreshingToken = true;
-    var success = false;
+    var held = this.authToken;
+    var outcome = 'later';
     try {
-      var out = await this._postJson(this.endpoints.refresh, {
-        refreshToken: this.refreshToken,
-        audience: this.audience,
-      });
-      if (!out.res.ok) throw new Error(out.data.error || 'Refresh failed');
-      this._storeSession(out.data);
-      success = true;
+      outcome = await this._withRefreshLock(this._refreshOnce.bind(this, held));
     } catch (error) {
-      this._log('Token refresh failed:', error.message);
-      await this.logout('Your session has expired. Please log in again.');
-      success = false;
+      this._log('Token refresh failed unexpectedly; keeping the session.', error && error.message);
+      outcome = 'later';
     } finally {
       this.isRefreshingToken = false;
-      this.refreshSubscribers.forEach(function (cb) { cb(success); });
-      this.refreshSubscribers = [];
     }
+
+    if (outcome === 'ok') {
+      this._refreshRetryMs = 0;
+      if (this._refreshRetryTimer !== null) { clearTimeout(this._refreshRetryTimer); this._refreshRetryTimer = null; }
+    } else if (outcome === 'ended') {
+      await this.logout('Your session has expired. Please log in again.');
+    } else {
+      this._scheduleRefreshRetry();
+    }
+
+    var success = outcome === 'ok';
+    var subscribers = this.refreshSubscribers;
+    this.refreshSubscribers = [];
+    subscribers.forEach(function (cb) { cb(success); });
     return success;
   };
 
@@ -549,7 +691,7 @@
 
     if (this.isTokenExpired(this.authToken)) {
       var refreshed = await this.attemptRefreshToken();
-      if (!refreshed) throw new Error('Authentication failed; session expired.');
+      if (!refreshed) throw this._refreshError('Authentication failed; session expired.');
     }
 
     options.headers = Object.assign({}, options.headers, {
@@ -560,14 +702,24 @@
     var response = await fetch(url, options);
     if (response.status === 401) {
       var ok = await this.attemptRefreshToken();
-      if (!ok) throw new Error('Authentication failed after retry.');
+      if (!ok) throw this._refreshError('Authentication failed after retry.');
       options.headers['Authorization'] = 'Bearer ' + this.authToken;
       response = await fetch(url, options);
     }
     return response;
   };
 
+  /** The error a request throws when no fresh token could be had. `code` says which:
+   *  'session_ended' (logged out) or 'refresh_deferred' (still signed in, try later). */
+  AuthManagerWip.prototype._refreshError = function (message) {
+    var err = new Error(this.isLoggedIn() ? 'Could not refresh the session right now; will retry.' : message);
+    err.code = this.isLoggedIn() ? 'refresh_deferred' : 'session_ended';
+    return err;
+  };
+
   AuthManagerWip.prototype.logout = async function (message) {
+    if (this._refreshRetryTimer !== null) { clearTimeout(this._refreshRetryTimer); this._refreshRetryTimer = null; }
+    this._refreshRetryMs = 0;
     var tokenToInvalidate = this.refreshToken;
     if (tokenToInvalidate) {
       var self = this;
@@ -610,6 +762,13 @@
       var refreshed = await this.attemptRefreshToken();
       if (refreshed) {
         global.dispatchEvent(new CustomEvent('auth:session-restored', { detail: { user: this.currentUser } }));
+        return this.currentUser;
+      }
+      if (this.isLoggedIn() && this.authToken) {
+        // The server could not be asked (offline, or it is having a moment). The session
+        // is kept and a retry is scheduled; the page carries on signed in with local data.
+        if (!this.currentUser) this.currentUser = this._decodeJwtPayload(this.authToken);
+        global.dispatchEvent(new CustomEvent('auth:session-restored', { detail: { user: this.currentUser, deferred: true } }));
         return this.currentUser;
       }
     }

@@ -335,6 +335,15 @@
                         : 'Pick one to list its medications first when you add one.'} Picking one switches on what it uses and never switches anything off: the switches are below.</div>
                 </div>
 
+                <div class="setting-block" id="presetGroupsBlock">
+                    <div class="sr-label">Medication groups to show when adding</div>
+                    <div class="chip-grp">${(() => {
+                        const shown = D.presetGroupsFor(set).shown;
+                        return D.presetCategories().map(c => `<button type="button" class="chip sm ${shown.includes(c) ? 'active' : ''}" data-preset-group="${escapeHtml(c)}" aria-pressed="${shown.includes(c)}">${escapeHtml(c)}</button>`).join('');
+                    })()}</div>
+                    <div class="dim-sm" style="margin-top:8px">Hidden groups are still found by search, the Jump list and “Show all groups”.</div>
+                </div>
+
                 <div class="setting-block">
                     <div class="sr-label">Weight</div>
                     <div class="setting-row"><span class="sr-sub">Track weight</span>
@@ -435,6 +444,27 @@
                             chip('historyPageSize', v, v, String(set.historyPageSize || 20))).join('')}</div></div>
                 </div>
 
+                <div class="setting-block" id="periodsBlock">
+                    <div class="sr-label">Times of day</div>
+                    <div class="dim-sm" style="margin-bottom:8px">A medication can be set to one of these instead of a clock time.
+                        Its reminder comes at the reminder time, and a dose taken any time in the hours counts as that one.
+                        An end at or before the start runs past midnight.</div>
+                    <div class="period-rows">${D.periodsOf(set).map(p => `
+                        <div class="period-row" data-period-row="${escapeHtml(p.id)}">
+                            <div class="pr-fields">
+                                <label class="pr-name">Name<input data-pf="name" maxlength="40" value="${escapeHtml(p.name)}"></label>
+                                <label>From<input type="time" data-pf="start" value="${p.start}"></label>
+                                <label>To<input type="time" data-pf="end" value="${p.end === '24:00' ? '00:00' : p.end}"></label>
+                                <label>Reminder<input type="time" data-pf="remindAt" value="${p.remindAt}"></label>
+                            </div>
+                            <button type="button" class="icon-btn xs" data-period-del="${escapeHtml(p.id)}" title="Remove ${escapeHtml(p.name)}" aria-label="Remove ${escapeHtml(p.name)}">${Icons.close}</button>
+                        </div>`).join('')}</div>
+                    <div class="chip-grp" style="margin-top:8px">
+                        <button type="button" class="btn small" data-act="period-add">+ Add a time of day</button>
+                        <button type="button" class="btn small ghost" data-act="period-reset">Back to Morning and Night</button>
+                    </div>
+                </div>
+
                 <div class="setting-block">
                     <div class="sr-label">Notifications</div>
                     ${!(window.Push && window.Push.supported()) ? `
@@ -511,6 +541,48 @@
 
             // bindings
             $('[data-act="close"]', drawer).addEventListener('click', close);
+            // Times of day. Each change is saved when a field is left, through
+            // the same cleaning the store applies, so a half-typed name never lands.
+            const savePeriods = (fn) => {
+                S.update(s => { s.settings.periods = D.cleanPeriods(fn(D.periodsOf(s.settings))); });
+                render();
+            };
+            $$('[data-period-row] [data-pf]', drawer).forEach(inp => inp.addEventListener('change', () => {
+                const id = inp.closest('[data-period-row]').dataset.periodRow;
+                const field = inp.dataset.pf;
+                let v = String(inp.value || '').trim();
+                if (field === 'end' && v === '00:00') v = '24:00';
+                if (!v) { render(); return; }
+                savePeriods(list => list.map(p => p.id === id ? Object.assign({}, p, { [field]: v }) : p));
+            }));
+            $$('[data-period-del]', drawer).forEach(b => b.addEventListener('click', () => {
+                const id = b.dataset.periodDel;
+                const before = D.periodsOf(S.state.settings);
+                const gone = before.find(p => p.id === id);
+                const users = S.state.meds.filter(m => m.schedulePeriod === id
+                    || D.getScheduleDays(m).some(e => e.period === id)).length;
+                savePeriods(list => list.filter(p => p.id !== id));
+                toast(`${gone ? gone.name : 'Time of day'} removed${users ? `: ${users} medication${users === 1 ? '' : 's'} using it go back to their own time` : ''}`, '',
+                    { actions: [{ label: 'Undo', act: () => savePeriods(() => before) }] });
+            }));
+            const periodAdd = $('[data-act="period-add"]', drawer);
+            if (periodAdd) periodAdd.addEventListener('click', () => savePeriods(list => list.concat([{
+                id: 'p-' + Date.now().toString(36), name: 'New time', start: '17:00', end: '21:00', remindAt: '18:00',
+            }])));
+            const periodReset = $('[data-act="period-reset"]', drawer);
+            if (periodReset) periodReset.addEventListener('click', () => savePeriods(() => D.DEFAULT_PERIODS.map(p => Object.assign({}, p))));
+            $$('[data-preset-group]', drawer).forEach(b => b.addEventListener('click', () => {
+                S.update(s => {
+                    const all = D.presetCategories();
+                    const cur = D.presetGroupsFor(s.settings).shown.slice();
+                    const i = cur.indexOf(b.dataset.presetGroup);
+                    if (i >= 0) cur.splice(i, 1); else cur.push(b.dataset.presetGroup);
+                    // all ticked, or none: the same as never choosing, so every group is listed
+                    // (an empty list, not a deleted key, so the change syncs to other devices)
+                    s.settings.presetGroups = cur.length && cur.length < all.length ? all.filter(c => cur.includes(c)) : [];
+                });
+                render();
+            }));
             $$('[data-set]', drawer).forEach(b => b.addEventListener('click', () => {
                 const key = b.dataset.set;
                 let val = b.dataset.val;

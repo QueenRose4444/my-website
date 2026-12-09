@@ -72,13 +72,21 @@
             return Math.sign(delta) === goalDir ? 1 : -1;
         };
 
-        let changeThisWeek = 0;
+        // The change over about a week, ending at the latest entry. It is only called "This week"
+        // when the latest entry is recent and the one compared against really is about a week
+        // before it; otherwise the tile says "Last change" and gives both dates.
+        let changeThisWeek = 0, changeFrom = null, changeIsWeek = false;
         if (weights.length > 1 && latest) {
             const target = latest.timestamp - 7 * 86400000;
             const prev = weights.slice(0, -1).reduce((best, cur) =>
                 Math.abs(cur.timestamp - target) < Math.abs(best.timestamp - target) ? cur : best);
             changeThisWeek = latest.kg - prev.kg;
+            changeFrom = prev.timestamp;
+            const gapDays = (latest.timestamp - prev.timestamp) / 86400000;
+            changeIsWeek = Date.now() - latest.timestamp <= 7 * 86400000 && gapDays >= 4 && gapDays <= 10;
         }
+        // A latest weight older than two weeks is shown with its date.
+        const latestStale = !!(latest && Date.now() - latest.timestamp > 14 * 86400000);
         let avgWeekly = 0;
         if (weights.length > 1 && latest) {
             const first = weights[0];
@@ -94,7 +102,7 @@
         return {
             s, med, doseLog, containers, isInjection, supplyMap, totalSupply, lastEntry, nextDose, targetDose,
             inProgressPen, weights, latest, startKg, goalKg, totalChange, toGo, progress, changeThisWeek, avgWeekly,
-            bmi, bmiBand, goalDir, goalReached, changeDir,
+            changeFrom, changeIsWeek, latestStale, bmi, bmiBand, goalDir, goalReached, changeDir,
         };
     }
 
@@ -241,7 +249,10 @@
             </div>
             ${nd ? (() => {
                 const late = D.lateDoseStatus(d.med, nd);
-                const usual = nd.usualDay
+                const usual = nd.usualDays && nd.usualDays.length >= 2
+                    // set weekdays: "usually Mon Morning, Thu Night"
+                    ? ` · usually ${escapeHtml(D.fmtScheduleDays(nd.usualDays, set))}`
+                    : nd.usualDay
                     ? ` · usually ${nd.usualDay}s${nd.scheduleSource === 'auto' ? ' (detected)' : ''}`
                     // prefer the anchored list so "before bed" survives into the
                     // "usually …" line; falls back to plain times for detected schedules,
@@ -270,10 +281,18 @@
                 // existing behaviour is unchanged.
                 const anch = D.anchorLabel(nd.anchor);
                 const bigAnchor = anch ? anch.charAt(0).toUpperCase() + anch.slice(1) : '';
+                // In a time-of-day period the day and the period are the headline,
+                // "Thursday · Night", and the reminder time follows.
+                const periodBig = !bigAnchor && nd.periodName ? (() => {
+                    const lbl = D.dayLabel(nd.date);
+                    const day = /^(Today|Tomorrow|Yesterday)$/.test(lbl) ? lbl : D.DAY_NAMES[new Date(nd.date).getDay()];
+                    return `${day} · ${escapeHtml(nd.periodName)}`;
+                })() : '';
                 const big = late ? 'Overdue'
-                    : (bigAnchor || (multiDaily ? D.fmtTimeStr(nd.time, set) : D.dayLabel(nd.date)));
+                    : (bigAnchor || periodBig || (multiDaily ? D.fmtTimeStr(nd.time, set) : D.dayLabel(nd.date)));
                 const small = late ? ''
                     : (bigAnchor ? `${D.fmtTimeStr(nd.time, set)} · ${D.dayLabel(nd.date)}`
+                        : periodBig ? `reminder ${D.fmtTimeStr(nd.time, set)}`
                         : (multiDaily ? D.dayLabel(nd.date) : D.fmtTimeStr(nd.time, set)));
                 return `
                 <div class="when-line">
@@ -343,6 +362,7 @@
                 ${d.goalKg != null ? `<span class="pill"><span class="pill-dot" style="background:var(--success)"></span>${d.progress.toFixed(0)}%</span>` : ''}
             </div>
             <div class="stat-value lg">${d.latest ? D.fmtWeight(d.latest.kg, unit) : '—'}<span class="unit">${D.unitLabel(unit)}</span></div>
+            ${d.latestStale ? `<div class="dim-sm" data-weight-asof>as of ${D.fmtDateShort(d.latest.timestamp)}</div>` : ''}
             ${d.latest && d.startKg != null && Math.abs(d.totalChange) > 0.04 ? (() => {
                 const dir = d.changeDir(d.totalChange);
                 const gained = d.totalChange > 0;
@@ -441,14 +461,15 @@
         const tone = delta => { const dir = d.changeDir(delta); return dir > 0 ? 'pos' : dir < 0 ? 'neg' : 'neutral'; };
         const cards = [
             { label: 'Start', value: f(d.startKg) },
-            { label: 'Current', value: d.latest ? f(d.latest.kg) : '—' },
+            { label: 'Current', value: d.latest ? f(d.latest.kg) : '—', hint: d.latestStale ? `as of ${D.fmtDateShort(d.latest.timestamp)}` : null },
             { label: 'Goal', value: f(d.goalKg) },
             { label: 'To go', value: d.goalReached ? 'reached' : d.toGo != null ? f(d.toGo) : '—', hint: d.goalKg != null ? `${d.progress.toFixed(0)}% of goal` : null },
             // `totalChange` is signed with positive = gained, so the label follows the movement and
             // the colour follows whether that movement was toward the goal.
             { label: d.totalChange > 0 ? 'Total gained' : 'Total lost', value: f(Math.abs(d.totalChange)), moved: d.totalChange, delta: tone(d.totalChange), deltaText: Math.abs(d.totalChange) > 0.04 ? (d.totalChange > 0 ? 'up' : 'down') : '' },
-            { label: 'This week', value: f(Math.abs(d.changeThisWeek)), moved: d.changeThisWeek, delta: tone(d.changeThisWeek), deltaText: Math.abs(d.changeThisWeek) > 0.04 ? (d.changeThisWeek > 0 ? 'up' : 'down') : 'flat' },
-            { label: 'Avg weekly', value: f(d.avgWeekly), hint: 'rolling' },
+            { label: d.changeIsWeek ? 'This week' : 'Last change', value: f(Math.abs(d.changeThisWeek)), moved: d.changeThisWeek, delta: tone(d.changeThisWeek), deltaText: Math.abs(d.changeThisWeek) > 0.04 ? (d.changeThisWeek > 0 ? 'up' : 'down') : 'flat',
+                hint: !d.changeIsWeek && d.changeFrom != null ? `${D.fmtDateShort(d.changeFrom)} → ${D.fmtDateShort(d.latest.timestamp)}` : null },
+            { label: 'Avg weekly', value: f(d.avgWeekly), hint: 'since start' },
             ...(d.s.settings.medsTrackingEnabled !== false
                 ? [{ label: 'Doses logged', value: String(d.doseLog.length), unitTxt: d.med ? d.med.name.toLowerCase() : '' }] : []),
         ];
@@ -767,14 +788,25 @@
         const chosenSubs = (set.medSubstances || []).filter(x => subById.has(x));
         const subSeriesChips = chosenSubs.map(x => subById.get(x));
 
+        // Chips: Taking (the default), All, the groups, then each med. Taking
+        // leaves stopped meds off; All puts them back; a group draws only the meds of
+        // it still being taken; a med's own chip draws that med even once stopped.
+        // A saved 'all' (or nothing) is the OLD default, which meant "every med" back
+        // when stopped meds were rare. It reads as Taking now: a stopped med turning
+        // up on the chart again is exactly what was asked to go away. The new All
+        // chip has a value of its own, so choosing it is never mistaken for the old one.
+        const SCOPE_TAKING = 'taking', SCOPE_ALL = 'all-incl-stopped';
+        const isTaking = m => !m.stoppedAt;
         const rawScope = set.medLevelScope;
-        const scope = (multiMed && rawScope && rawScope !== 'all'
-                && (rawScope.startsWith('cat:') ? groupCats.includes(rawScope.slice(4)) : d.s.meds.some(m => m.id === rawScope))
-                ? rawScope : 'all');
+        const scope = !multiMed ? SCOPE_ALL
+            : (rawScope === SCOPE_ALL || (typeof rawScope === 'string' && (rawScope.startsWith('cat:')
+                ? groupCats.includes(rawScope.slice(4)) : rawScope !== 'all' && d.s.meds.some(m => m.id === rawScope))))
+                ? rawScope : SCOPE_TAKING;
         const subScope = subSeriesChips.length === 1 ? subSeriesChips[0] : null;
         const scopedMeds = subSeriesChips.length ? []
-            : scope === 'all' ? d.s.meds
-            : scope.startsWith('cat:') ? d.s.meds.filter(m => medCat(m) === scope.slice(4))
+            : scope === SCOPE_ALL ? d.s.meds
+            : scope === SCOPE_TAKING ? d.s.meds.filter(isTaking)
+            : scope.startsWith('cat:') ? d.s.meds.filter(m => medCat(m) === scope.slice(4) && isTaking(m))
             : d.s.meds.filter(m => m.id === scope);
         const scopedSingle = scopedMeds.length === 1 ? scopedMeds[0] : null;
         const density = set.medYDensity || 'auto';
@@ -782,7 +814,8 @@
         const scopeChips = `
             <div class="chart-scope-row">
                 ${multiMed ? `<div class="chip-grp chart-scope">
-                    <button class="chip sm ${scope === 'all' ? 'active' : ''}" data-action="med-scope" data-id="all">All meds</button>
+                    <button class="chip sm ${scope === SCOPE_TAKING ? 'active' : ''}" data-action="med-scope" data-id="${SCOPE_TAKING}" title="The meds you are taking now">Taking</button>
+                    <button class="chip sm ${scope === SCOPE_ALL ? 'active' : ''}" data-action="med-scope" data-id="${SCOPE_ALL}" title="Every med, stopped ones included">All</button>
                     ${groupCats.map(cat => `<button class="chip sm ${scope === 'cat:' + cat ? 'active' : ''}" data-action="med-scope" data-id="cat:${escapeHtml(cat)}">${escapeHtml(cat)}</button>`).join('')}
                     ${d.s.meds.map(m => `<button class="chip sm ${scope === m.id ? 'active' : ''}" data-action="med-scope" data-id="${escapeHtml(m.id)}"><span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>${escapeHtml(m.name)}</button>`).join('')}
                     ${subChips.map(subChipHtml).join('')}
@@ -822,7 +855,7 @@
                                 return `<span class="dim-sm">${subSeriesChips.length} substances shown</span>
                                     ${subSeriesChips.some(c => c.optIn)
                                         ? '<span class="pill warn sm">includes an estimate that is off by default</span>' : ''}
-                                    ${projDays > 0 ? `<span class="pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}`;
+                                    ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}`;
                             }
                             if (subScope) {
                                 const lvl = window.PK.levelAt(subScope.row, Date.now());
@@ -833,17 +866,25 @@
                                         ? `<span class="pill accent">${subScope.medCount} meds combined</span>`
                                         : subScope.viaConv ? '<span class="pill">converted</span>' : ''}
                                     ${sub.verified ? '' : '<span class="pill warn sm">unsourced</span>'}
-                                    ${projDays > 0 ? `<span class="pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}`;
+                                    ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}`;
                             }
                             // The headline has to describe what the LINES show — that is `scopedMeds`,
                             // set by this chart's own scope chips — not the dashboard's active med.
                             // Reading d.med here put Vyvanse's number, unit and half-life above a
                             // Concerta curve whenever the two selections disagreed.
                             const modelled = scopedMeds.filter(m => D.hasPharmacokinetics(m));
+                            if (!scopedMeds.length) {
+                                return `<span class="dim-sm">None of these are being taken now — All shows the stopped ones</span>`;
+                            }
                             if (!modelled.length) {
                                 return `<span class="dim-sm">No half-life recorded${
                                     scopedSingle ? ' for ' + escapeHtml(scopedSingle.name) : ''} — level can't be estimated</span>`;
                             }
+                            // The chart draws the doses the schedule says are coming, dashed.
+                            // Say what the dashes mean, in words, wherever they can be.
+                            const predKey = projDays > 0 && modelled.some(m => !m.stoppedAt && !D.isPRN(m))
+                                ? `<span class="dim-sm ml-pred-key" title="Doses your schedule says are coming, not logged ones"><svg width="18" height="6" aria-hidden="true" style="vertical-align:middle"><line x1="0" y1="3" x2="18" y2="3" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg> expected doses</span>`
+                                : '';
                             // one med in scope: its own number, unit and half-life
                             if (modelled.length === 1) {
                                 const m = modelled[0];
@@ -851,13 +892,13 @@
                                 return `<span class="tabular-mono big-num">${D.fmtAmount(lvl)}</span>
                                     <span class="dim-sm">${escapeHtml(m.unit)} now${multiMed ? ' (' + escapeHtml(m.name) + ')' : ''}</span>
                                     <span class="pill">half-life ${D.fmtDur(m.halfLife)}${m.dose2halfLife ? ' · per-dose' : ''}</span>
-                                    ${projDays > 0 ? `<span class="pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}`;
+                                    ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}${predKey}`;
                             }
                             // several in scope: units may differ, so summing them would be meaningless
                             const hidden = scopedMeds.length - modelled.length;
                             return `<span class="dim-sm">${modelled.length} meds shown${
                                 hidden > 0 ? ` · ${hidden} without a half-life hidden` : ''}</span>
-                                ${projDays > 0 ? `<span class="pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}`;
+                                ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}${predKey}`;
                         })()}</div>
                     </div>
                     <div class="range-tabs">
@@ -921,14 +962,25 @@
             ${heroHtml}
             <div class="quick-row ${showWeight && showMeds ? '' : 'single'}">
                 ${allMode || !showMeds ? '' : `
-                <button class="quick-btn" data-action="log-entry" ${!d.med ? 'disabled' : ''}>
+                ${d.med && d.med.stoppedAt
+                    // A stopped med is not logged from here, the same as the Log sheet: it
+                    // is started again first.
+                    ? `<button class="quick-btn" data-action="resume-med" data-id="${escapeHtml(d.med.id)}">
+                    <span class="qicon">${Icons.refresh}</span>
+                    <span class="qtext">
+                        <span class="qlabel">Start again</span>
+                        <span class="qsub">${escapeHtml(d.med.name)} is stopped</span>
+                    </span>
+                    <span class="qarrow">${Icons.chevR}</span>
+                </button>`
+                    : `<button class="quick-btn" data-action="log-entry" ${!d.med ? 'disabled' : ''}>
                     <span class="qicon">${Icons.syringe}</span>
                     <span class="qtext">
                         <span class="qlabel">Log ${d.isInjection || !d.med ? 'entry' : 'dose'}</span>
                         <span class="qsub">${d.med ? escapeHtml(d.med.name) + ' · ' + (d.lastEntry ? 'last: ' + D.dayLabel(d.lastEntry.date).toLowerCase() : 'no doses yet') : 'add a medication first'}</span>
                     </span>
                     <span class="qarrow">${Icons.chevR}</span>
-                </button>`}
+                </button>`}`}
                 ${showWeight ? `
                 <button class="quick-btn" data-action="log-weight">
                     <span class="qicon">${Icons.scale}</span>
@@ -973,7 +1025,11 @@
                     });
                     return built;
                 })()
-                : scopedMeds.map(m => ({ med: m, doseLog: Store.medDoses(m.id) }));
+                // `scheduleLog` (real doses plus skipped slots) is what the chart asks
+                // the schedule about, for the doses still to come; the level itself is
+                // only ever drawn from `doseLog`. A stopped med has nothing coming.
+                : scopedMeds.map(m => ({ med: m, doseLog: Store.medDoses(m.id),
+                    scheduleLog: m.stoppedAt ? null : Store.scheduleDoses(m.id) }));
             const single = !subSeriesChips.length && series.length === 1 ? series[0].med : null;
             // The working/detectable split. Only ever on ONE series: two meds in
             // different units cannot share a horizontal line, and drawing one anyway
@@ -986,7 +1042,15 @@
                 fitMin: !!set.medYFit,
                 showDots: set.medShowDots !== false,
                 settings: set,
+                emptyText: !subSeriesChips.length && !scopedMeds.length
+                    ? ['Nothing being taken here', 'Pick All to see stopped meds'] : null,
             });
+            // The pill says what the chart actually shows ahead of now (more than the
+            // setting while a new med's history is still filling the window).
+            const ahead = Number(ml.dataset.aheadDays);
+            if (Number.isFinite(ahead) && ahead > 0) {
+                el.querySelectorAll('.ahead-pill').forEach(p => { p.textContent = `+${ahead}d ahead`; });
+            }
         }
         const wc = el.querySelector('#weightChart');
         if (wc) window.Charts.weight(wc, { weights: d.weights, unit: set.weightUnit, range: set.weightRange, goalKg: d.goalKg, settings: set });
@@ -1054,26 +1118,26 @@
                     <button class="btn small" data-action="clear-estimated">Remove estimated</button>
                 </div>` : ''}
                 <div class="tbl-scroll"><table class="tbl">
-                    <thead><tr><th>Date</th><th>Time</th>${allMeds ? '<th>Med</th>' : ''}<th>Dose</th>${set.shotLocationTrackingEnabled ? '<th>Location</th>' : ''}<th></th></tr></thead>
+                    <thead><tr><th>Date</th><th class="col-time">Time</th>${allMeds ? '<th>Med</th>' : ''}<th>Dose</th>${set.shotLocationTrackingEnabled ? '<th class="col-loc">Location</th>' : ''}<th></th></tr></thead>
                     <tbody>
                     ${pg.total === 0 ? `<tr><td colspan="6"><div class="empty"><div class="em-title">No doses yet</div></div></td></tr>` : ''}
                     ${pg.rows.map(x => x.skipped ? `<tr class="skipped-row">
-                        <td>${D.fmtDate(x.timestamp, set)}</td>
-                        <td>${D.fmtTimeStr(x.time, set)}</td>
+                        <td>${D.fmtDate(x.timestamp, set)}<span class="time-inline">${D.fmtTimeStr(x.time, set)}</span></td>
+                        <td class="col-time">${D.fmtTimeStr(x.time, set)}</td>
                         ${allMeds ? medCell(x) : ''}
                         <td><span class="pill sm">skipped</span>${x.dose > 0 && shotMed(x)
                             ? ` <span class="dim-sm">${escapeHtml(D.fmtDoseCount(shotMed(x), x.dose, d.s.pens))}</span>` : ''}</td>
-                        ${set.shotLocationTrackingEnabled ? '<td>—</td>' : ''}
+                        ${set.shotLocationTrackingEnabled ? '<td class="col-loc">—</td>' : ''}
                         <td><div class="tbl-actions">
                             <button data-action="delete-skip" data-id="${escapeHtml(x.id)}" title="Undo this skip">${Icons.trash}</button>
                         </div></td>
                     </tr>` : `<tr>
-                        <td>${D.fmtDate(x.timestamp, set)}</td>
-                        <td>${D.fmtTimeStr(x.time, set)}</td>
+                        <td>${D.fmtDate(x.timestamp, set)}<span class="time-inline">${D.fmtTimeStr(x.time, set)}</span></td>
+                        <td class="col-time">${D.fmtTimeStr(x.time, set)}</td>
                         ${allMeds ? medCell(x) : ''}
                         <td>${shotMed(x) ? escapeHtml(D.fmtDoseCount(shotMed(x), x.dose, d.s.pens)) : escapeHtml(String(x.dose)) + 'mg'}${x.estimated ? ' <span class="pill sm">est</span>' : ''}${x.note
-                            ? `<div class="dim-sm dose-note">${escapeHtml(x.note)}</div>` : ''}</td>
-                        ${set.shotLocationTrackingEnabled ? `<td>${escapeHtml(x.location || '—')}</td>` : ''}
+                            ? `<div class="dim-sm dose-note">${escapeHtml(x.note)}</div>` : ''}${set.shotLocationTrackingEnabled && x.location ? `<span class="loc-inline">${escapeHtml(x.location)}</span>` : ''}</td>
+                        ${set.shotLocationTrackingEnabled ? `<td class="col-loc">${escapeHtml(x.location || '—')}</td>` : ''}
                         <td><div class="tbl-actions">
                             <button data-action="edit-entry" data-id="${escapeHtml(x.id)}" title="Edit">${Icons.edit}</button>
                             <button data-action="delete-entry" data-id="${escapeHtml(x.id)}" title="Delete">${Icons.trash}</button>
@@ -1363,7 +1427,18 @@
                     // label amount beside it, because the two are different numbers and
                     // both are true: 5 mg on the box is 3.67 mg of dexamfetamine in you.
                     // Everywhere else in the app stays in label units.
-                    const example = (m.doses && m.doses.length ? m.doses : [null])[0];
+                    // The dose actually taken (the newest logged, else the one set for next
+                    // time, else the smallest listed), not always the smallest strength.
+                    const lastDose = (window.Store.medDoses(m.id)[0] || {}).dose;
+                    const example = lastDose > 0 ? lastDose
+                        : m.preferredNextDose > 0 ? m.preferredNextDose
+                        : (m.doses && m.doses.length ? m.doses : [null])[0];
+                    // labelMg is in mg; a mass-unit med shows it back in its own unit
+                    // (a 25 mcg patch read "0.025mcg" before).
+                    const MASS_PER_MG = { mg: 1, mcg: 1000, 'µg': 1000, ug: 1000, g: 0.001 };
+                    const inOwnUnit = mg => MASS_PER_MG[m.unit] != null
+                        ? D.fmtDoseUnit(Math.round(mg * MASS_PER_MG[m.unit] * 1000) / 1000, m.unit)
+                        : D.fmtAmount(mg) + ' mg';
                     const rows = example == null ? [] : D.doseBaseMg(m, example);
                     if (!rows.length) return '';
                     return `<div class="mc-substances">
@@ -1387,9 +1462,9 @@
                                         + (r.saltFactor === 1 ? '' : ' · ' + base));
                                 }
                                 return escapeHtml(r.saltFactor === 1
-                                    ? D.fmtDoseUnit(r.labelMg, m.unit)
+                                    ? inOwnUnit(r.labelMg)
                                     : D.fmtAmount(r.baseMg) + ' mg base per '
-                                      + D.fmtDoseUnit(r.labelMg, m.unit));
+                                      + inOwnUnit(r.labelMg));
                             })()}</span>
                             ${r.substance.verified ? '' : '<span class="pill warn sm">unsourced</span>'}
                         </button>`).join('')}
@@ -1461,7 +1536,7 @@
                         // Only offered when there is actually something to catch up on —
                         // a permanently-present button for a list that is usually empty
                         // is noise, and the count is the useful part anyway.
-                        const n = D.missedSlots(m, D.withSkips(medDoses, s.skips, m.id), { days: 7 }).length;
+                        const n = D.missedDoses(m, D.withSkips(medDoses, s.skips, m.id), { days: 7, settings: s.settings }).length;
                         return n ? `<button class="btn small" data-action="catch-up" data-id="${escapeHtml(m.id)}" title="Scheduled doses with nothing logged against them">Catch up · ${n}</button>` : '';
                     })()}
                     ${window.MED_ENVIRONMENT === 'wip' ? `<button class="btn small ghost" data-action="dev-clear-med" data-id="${escapeHtml(m.id)}" title="WIP-only test helper — wipes this med's doses + supply">🧪 Clear data</button>` : ''}

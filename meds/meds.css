@@ -731,6 +731,16 @@ button.link.no-ml { margin-left: 0; }
 .tbl td { padding: 11px 12px; border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: 12.5px; white-space: nowrap; }
 .tbl tr:last-child td { border-bottom: none; }
 .tbl tbody tr:hover td { background: var(--surface-3); }
+/* Doses table on a phone: the time goes under the date and a long med name is cut
+   with an ellipsis, so the dose fits left of the pinned edit column. */
+.tbl .time-inline, .tbl .loc-inline { display: none; }
+.tbl .med-cell { max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 480px) {
+    .tbl .col-time, .tbl .col-loc { display: none; }
+    .tbl .time-inline, .tbl .loc-inline { display: block; color: var(--text-3); font-size: 0.92em; }
+    .tbl .med-cell { max-width: 7.5em; }
+    .tbl th, .tbl td { padding-left: 8px; padding-right: 8px; }
+}
 /* action column stays pinned while the rest of a wide table scrolls past it */
 .tbl th:last-child, .tbl td:last-child {
     position: sticky; right: 0;
@@ -1193,6 +1203,43 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
     border-bottom: 1px solid var(--border);
 }
 .preset-cat:first-child { margin-top: 0; }
+/* A jump lands the heading just under the sticky group bar, not behind it. */
+.preset-cat { scroll-margin-top: 56px; }
+.preset-more { grid-column: 1 / -1; justify-self: start; }
+
+/* Add medication: mode chips with the Jump list beside them, and a sideways
+   row of group chips under the search (one line, scrolls, never wraps). The
+   row sticks to the top of the modal so another group is always one tap away. */
+.mode-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 16px; }
+.mode-row #modeChips { flex-wrap: nowrap; }
+.mode-row .chip { white-space: nowrap; }
+/* Jump: a chip like its neighbours, opening the page's own menu at the right. */
+.jump-wrap { position: relative; flex: 0 0 auto; margin-left: auto; }
+.jump-caret { font-size: 10px; margin-left: 2px; }
+.jump-menu {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 5;
+    min-width: 200px; max-height: 60svh; overflow-y: auto;
+    padding: 6px; border-radius: 10px;
+    background: var(--surface-2); border: 1px solid var(--border-strong);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    display: flex; flex-direction: column; gap: 2px;
+}
+.jump-menu[hidden] { display: none; }
+.jump-item {
+    text-align: left; padding: 8px 10px; border-radius: 7px;
+    color: var(--text-2); font-size: 12.5px; font-family: var(--font-mono); white-space: nowrap;
+}
+.jump-item:hover, .jump-item:focus-visible { background: var(--surface-3); color: var(--text); }
+.jump-sep {
+    padding: 8px 10px 4px; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3);
+    border-top: 1px solid var(--border); margin-top: 4px;
+}
+.chip-scroll {
+    display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    padding: 8px 0 10px; margin-bottom: 4px; scrollbar-width: thin;
+    position: sticky; top: -22px; z-index: 2; background: var(--surface);
+}
+.chip-scroll .chip { flex: 0 0 auto; white-space: nowrap; }
 
 .dose-hl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; }
 .dose-hl-cell {
@@ -1511,6 +1558,28 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
     max-width: 118px; font-size: 12.5px; color: var(--text-2);
 }
 .time-item select[data-schedanchor]:hover { color: var(--text); }
+
+/* Which days and time of day: a row per chosen weekday, and the
+   period editor in Settings */
+.field-note { margin-top: 6px; line-height: 1.4; }
+.day-rows:not(:empty) { display: grid; gap: 6px; margin-top: 10px; }
+.day-row { display: grid; grid-template-columns: 92px 1fr auto; gap: 6px; align-items: center; }
+.day-row .day-name { font-size: 13px; color: var(--text-2); }
+.day-row input[data-daytime] { width: 120px; }
+.period-rows { display: grid; gap: 8px; }
+.period-row {
+    display: grid; grid-template-columns: 1fr 26px; gap: 6px; align-items: center;
+    background: var(--surface-3); border: 1px solid var(--border); border-radius: 8px; padding: 8px;
+}
+/* a 12-hour time input needs about 120px; on a phone From and To share a row and the
+   reminder takes the next */
+.period-row .pr-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 6px; }
+.period-row .pr-name { grid-column: 1 / -1; }
+.period-row label { display: grid; gap: 2px; font-size: 11px; color: var(--text-3); }
+.period-row input {
+    min-height: 34px; background: var(--surface-2); border: 1px solid var(--border);
+    color: var(--text); border-radius: 6px; padding: 4px 6px; font-size: 13px; width: 100%; min-width: 0;
+}
 
 /* ================================================
    All-meds overview card

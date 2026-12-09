@@ -230,14 +230,53 @@
             // the same trap getScheduleSlots had, where an anchor set on the
             // input silently vanished downstream while still looking right upstream.
             threshold: sr.threshold, crossingTs: sr.crossingTs, thresholdNote: sr.thresholdNote,
-            med,
+            med, doseLog, scheduleLog: sr.scheduleLog || null,
         };
+    }
+
+    // The doses the schedule says are still coming, for the part of the chart right
+    // of now. Asked of predictNextDose one at a time: predict, add that dose to a copy
+    // of the list, predict again. Nothing about schedules is worked out here, so this
+    // draws whatever the next-dose card would say, weekdays, slots and all.
+    const PRED_MAX_STEPS = 1000;   // a two-year-old last dose of a daily med is 730 steps
+    function predictedDoses(sr, untilTs, now, settings) {
+        const med = sr.med;
+        const log = sr.scheduleLog;
+        if (!med || !log || !log.length || med.stoppedAt || D.isPRN(med)) return [];
+        // newest first, as predictNextDose expects
+        const list = log.slice().sort((a, b) => b.timestamp - a.timestamp);
+        const out = [];
+        let lastTs = list[0].timestamp;
+        for (let i = 0; i < PRED_MAX_STEPS; i++) {
+            const nd = D.predictNextDose(med, list, settings);
+            if (!nd || !nd.date) break;
+            const ts = new Date(nd.date).getTime();
+            // A schedule that does not move on would loop for ever: stop instead.
+            if (!(ts > lastTs) || ts > untilTs) break;
+            const dose = Number(nd.dose != null ? nd.dose : list[0].dose);
+            const dt = new Date(ts);
+            const entry = {
+                id: `pred-${med.id}-${ts}`, medId: med.id, dose, timestamp: ts,
+                date: D.ymd(dt), time: D.hm(dt), location: nd.location || null, penId: null,
+                // `estimated` keeps schedule detection on the real logs only
+                estimated: true, predicted: true,
+            };
+            list.unshift(entry);
+            lastTs = ts;
+            // A dose that was due before now and not logged did not happen: it moves
+            // the schedule on, and is not drawn.
+            if (ts >= now && dose > 0) out.push(entry);
+        }
+        return out;
     }
 
     // opts: { series: [{ med, doseLog } | { name, unit, level(ts), doses, critTimes }],
     //         range, projection, graphStep, settings }
     // (or legacy single { med, doseLog }). One line per med; round axis steps.
     function medLevel(wrap, opts) {
+        // Predictions per med, worked out once per call rather than on every frame of
+        // a drag. Moving back only shortens what is needed; a longer reach recomputes.
+        const predCache = new Map();
         const render = () => {
             clearChart(wrap);
             const settings = opts.settings;
@@ -257,6 +296,8 @@
                         unmodelled.length === 1
                             ? `Add a half-life for ${unmodelled[0].name} to estimate its level`
                             : 'These meds have no half-life recorded, so their levels cannot be estimated');
+                } else if (opts.emptyText) {
+                    emptyState(wrap, opts.emptyText[0], opts.emptyText[1]);
                 } else {
                     emptyState(wrap, 'No doses yet', 'Log a dose to see your estimated level');
                 }
@@ -295,11 +336,23 @@
             // shows everything, so it does not move.
             const windowMs = Math.max(1, (range + proj) * DAY_MS);
             const oldestDose = Math.min.apply(null, allShots.map(s => s.timestamp));
+            // A new med: while the first dose is still inside the range, the window
+            // starts just before it instead of at now - range, the same length, so now
+            // sits near the left and what is coming fills the right. As the history
+            // grows the start slides back, and once it covers the range this is the
+            // usual [now - range, now + ahead]. The margin is the one the arrows stop
+            // at, so the two meet without a jump.
+            const EDGE = windowMs * 0.05;
+            const homeStart = rangeKey === 'all' ? now - range * DAY_MS
+                : Math.min(now, Math.max(now - range * DAY_MS, oldestDose - EDGE));
             const panMax = rangeKey === 'all' ? 0
-                : Math.max(0, (now - range * DAY_MS) - (oldestDose - windowMs * 0.05));
+                : Math.max(0, homeStart - (oldestDose - EDGE));
             pan.offset = Math.min(Math.max(0, pan.offset), panMax);
-            const startTs = now - range * 86400000 - pan.offset;
-            const endTs = now + proj * 86400000 - pan.offset;
+            const startTs = homeStart - pan.offset;
+            const endTs = homeStart + windowMs - pan.offset;
+            // How far past now the unmoved window reaches. For a new med (window starting at
+            // its first dose) that is more than the "days ahead" setting; the header pill reads it.
+            wrap.dataset.aheadDays = String(Math.max(0, Math.round((homeStart + windowMs - now) / DAY_MS)));
             const totalMs = Math.max(1, endTs - startTs);
             const sampleCount = Math.min(500, Math.max(200, Math.floor(w / 2.5)));
             const tickFont = w < 520 ? 12 : 10;
@@ -307,6 +360,32 @@
             // sample each med separately; exact points at every dose time and its
             // absorption peak keep the spikes sharp instead of sampling past them
             series.forEach(sr => {
+                // The doses still to come, fed through the same level model as the
+                // logged ones. From the first of them on, the line is an estimate of
+                // an estimate, and is drawn so (see `predFrom` below).
+                sr.predicted = [];
+                sr.predFrom = null;
+                let critTimes = sr.critTimes;
+                if (sr.med && sr.scheduleLog && endTs > now) {
+                    let c = predCache.get(sr.key);
+                    if (!c || c.until < endTs) {
+                        c = { until: endTs, doses: predictedDoses(sr, endTs, now, settings) };
+                        predCache.set(sr.key, c);
+                    }
+                    sr.predicted = c.doses.filter(p => p.timestamp <= endTs);
+                }
+                if (sr.predicted.length) {
+                    const withPred = sr.doseLog.concat(sr.predicted);
+                    const med = sr.med;
+                    sr.level = ts => D.medLevelAt(withPred, med, ts);
+                    const ttpMs = D.peakOffsetDays(med) * DAY_MS;
+                    critTimes = critTimes.slice();
+                    for (const p of sr.predicted) {
+                        if (ttpMs > 0) critTimes.push(p.timestamp, p.timestamp + ttpMs);
+                        else critTimes.push(p.timestamp - 1000, p.timestamp);
+                    }
+                    sr.predFrom = sr.predicted[0].timestamp;
+                }
                 const samples = [];
                 for (let i = 0; i <= sampleCount; i++) {
                     const ts = startTs + (i / sampleCount) * totalMs;
@@ -314,18 +393,32 @@
                 }
                 // Extra exact samples where the curve turns, so a peak that falls
                 // between two evenly-spaced samples is not simply stepped over.
-                for (const ts of sr.critTimes) {
+                for (const ts of critTimes) {
                     if (ts >= startTs && ts <= endTs) samples.push({ ts, level: sr.level(ts) });
                 }
+                // where the line changes from logged to expected
+                if (sr.predFrom != null && sr.predFrom >= startTs) samples.push({ ts: sr.predFrom, level: sr.level(sr.predFrom) });
                 samples.sort((a, b) => a.ts - b.ts);
                 sr.samples = samples;
                 sr.color = series.length === 1 ? 'var(--accent)' : safeColor(sr.baseColor);
             });
 
+            // Meds in different units cannot share a scale: 100 mcg and 100 mg would draw at
+            // the same height. Then each line is drawn as a percentage of its own highest
+            // level in view, and the tooltip still gives the real amounts.
+            const unitKey = u => { const k = String(u || '').trim().toLowerCase(); return k === 'µg' || k === 'ug' ? 'mcg' : k; };
+            const mixedUnits = new Set(series.map(sr => unitKey(sr.unit))).size > 1;
+            series.forEach(sr => {
+                const peak = Math.max(...sr.samples.map(s => s.level));
+                sr.k = mixedUnits && peak > 0 ? 100 / peak : 1;
+            });
+            const axisLabel = mixedUnits ? '% of each peak' : String(series[0].unit || '');
+            wrap.dataset.axis = axisLabel;
+
             // y axis: round steps (1/2/2.5/5×10ⁿ). Density chips pick how many
             // gridlines; an exact per-med step (single-med view) wins over both.
-            const dataMax = Math.max(0.5, ...series.map(sr => Math.max(...sr.samples.map(s => s.level))));
-            const dataMin = Math.min(...series.map(sr => Math.min(...sr.samples.map(s => s.level))));
+            const dataMax = Math.max(0.5, ...series.map(sr => Math.max(...sr.samples.map(s => s.level * sr.k))));
+            const dataMin = Math.min(...series.map(sr => Math.min(...sr.samples.map(s => s.level * sr.k))));
             // "Fit" mode floats the axis floor just under the lowest visible
             // level, with the same breathing room below as above the peaks
             const fitMin = !!opts.fitMin && dataMin > 0.001 && dataMax - dataMin > 0.001;
@@ -355,7 +448,9 @@
             const xTickCount = w < 480 ? 3 : 5;
             for (let i = 0; i <= xTickCount; i++) {
                 const ts = startTs + (i / xTickCount) * totalMs;
-                xTickHtml += `<text x="${x(ts)}" y="${h - 8}" text-anchor="middle" font-size="${tickFont}" fill="var(--text-3)" font-family="var(--font-mono)">${D.fmtDateShort(ts)}</text>`;
+                // the end labels hug the edges so they are never cut off
+                const anchor = i === xTickCount ? 'end' : i === 0 ? 'start' : 'middle';
+                xTickHtml += `<text x="${x(ts)}" y="${h - 8}" text-anchor="${anchor}" font-size="${tickFont}" fill="var(--text-3)" font-family="var(--font-mono)">${D.fmtDateShort(ts)}</text>`;
             }
 
             let seriesHtml = '', defsHtml = '', markerHtml = '';
@@ -365,7 +460,7 @@
             const threshold = (series.length === 1 && series[0].threshold > 0
                 && series[0].threshold < yTop) ? series[0].threshold : null;
             series.forEach((sr, si) => {
-                const pathD = sr.samples.map((s, i) => `${i === 0 ? 'M' : 'L'} ${x(s.ts).toFixed(1)} ${y(s.level).toFixed(2)}`).join(' ');
+                const pathD = sr.samples.map((s, i) => `${i === 0 ? 'M' : 'L'} ${x(s.ts).toFixed(1)} ${y(s.level * sr.k).toFixed(2)}`).join(' ');
                 if (series.length === 1) {
                     const areaD = `${pathD} L ${x(endTs).toFixed(1)} ${(PAD.t + innerH).toFixed(1)} L ${x(startTs).toFixed(1)} ${(PAD.t + innerH).toFixed(1)} Z`;
                     if (threshold == null) {
@@ -396,12 +491,27 @@
                                 stroke="${sr.color}" stroke-width="1" stroke-dasharray="5 4" opacity="0.85"/>`;
                     }
                 }
-                seriesHtml += `<path d="${pathD}" fill="none" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round"/>`;
+                // Logged history solid; from the first expected dose on, dashed and
+                // fainter, so an estimate is never read as something that happened.
+                const lineD = pts => pts.map((s, i) => `${i === 0 ? 'M' : 'L'} ${x(s.ts).toFixed(1)} ${y(s.level * sr.k).toFixed(2)}`).join(' ');
+                const keyAttr = `data-key="${escapeHtml(String(sr.key == null ? si : sr.key))}"`;
+                if (sr.predFrom == null) {
+                    seriesHtml += `<path class="ml-line" ${keyAttr} d="${pathD}" fill="none" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round"/>`;
+                } else {
+                    const logged = sr.samples.filter(s => s.ts <= sr.predFrom);
+                    const ahead = sr.samples.filter(s => s.ts >= sr.predFrom);
+                    if (logged.length > 1) seriesHtml += `<path class="ml-line" ${keyAttr} d="${lineD(logged)}" fill="none" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round"/>`;
+                    if (ahead.length > 1) seriesHtml += `<path class="ml-line ml-pred" ${keyAttr} d="${lineD(ahead)}" fill="none" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5" opacity="0.6"/>`;
+                }
                 if (opts.showDots !== false) {
                     sr.doses.filter(s => s.timestamp >= startTs && s.timestamp <= Math.min(now, endTs)).forEach(s => {
-                        const lvl = sr.level(s.timestamp);
+                        const lvl = sr.level(s.timestamp) * sr.k;
                         markerHtml += `<line x1="${x(s.timestamp)}" x2="${x(s.timestamp)}" y1="${PAD.t + innerH}" y2="${y(lvl)}" stroke="${sr.color}" stroke-width="1" stroke-dasharray="1 2" opacity="0.5"/>
                             <circle cx="${x(s.timestamp)}" cy="${PAD.t + innerH - 2}" r="3" fill="${s.estimated ? 'var(--surface)' : sr.color}" stroke="${sr.color}" stroke-width="1.5"/>`;
+                    });
+                    // expected doses: hollow, dashed ring, fainter than any logged one
+                    sr.predicted.filter(s => s.timestamp >= startTs && s.timestamp <= endTs).forEach(s => {
+                        markerHtml += `<circle class="ml-pred-dot" ${keyAttr} cx="${x(s.timestamp)}" cy="${PAD.t + innerH - 2}" r="3" fill="var(--bg)" stroke="${sr.color}" stroke-width="1.5" stroke-dasharray="2 1.5" opacity="0.75"/>`;
                     });
                 }
             });
@@ -438,6 +548,7 @@
                 <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
                     <defs>${defsHtml}</defs>
                     ${gridHtml}${xTickHtml}
+                    ${axisLabel ? `<text class="ml-axis-unit" x="4" y="${PAD.t - 8}" text-anchor="start" font-size="${tickFont}" fill="var(--text-3)" font-family="var(--font-mono)">${escapeHtml(axisLabel)}</text>` : ''}
                     ${now >= startTs && now <= endTs ? `<line class="now-line" x1="${x(now)}" x2="${x(now)}" y1="${PAD.t}" y2="${PAD.t + innerH}" stroke="var(--text-3)" stroke-dasharray="3 4" stroke-width="1"/>
                     <text x="${x(now)}" y="${PAD.t - 8}" text-anchor="middle" font-size="${tickFont}" fill="var(--text-3)" font-family="var(--font-mono)">now</text>` : ''}
                     ${seriesHtml}
@@ -453,6 +564,7 @@
             // what is on screen, for anything that wants to say so (and for the tests)
             wrap.dataset.from = String(Math.round(startTs));
             wrap.dataset.to = String(Math.round(endTs));
+            wrap.dataset.predicted = String(series.reduce((n, sr) => n + sr.predicted.length, 0));
 
             const tip = tooltipEl(wrap);
             const hoverG = wrap.querySelector('.hover-g');
@@ -470,16 +582,17 @@
                     let best = 0, bd = Infinity;
                     sr.samples.forEach((s, i) => { const dx = Math.abs(s.ts - ts); if (dx < bd) { bd = dx; best = i; } });
                     const s = sr.samples[best];
-                    hvDots[si].setAttribute('cx', x(s.ts)); hvDots[si].setAttribute('cy', y(s.level));
-                    if (s.level > topLevel) topLevel = s.level;
+                    hvDots[si].setAttribute('cx', x(s.ts)); hvDots[si].setAttribute('cy', y(s.level * sr.k));
+                    if (s.level * sr.k > topLevel) topLevel = s.level * sr.k;
                     // Three decimals would read as a measurement. These are estimates
                     // from a model, and several of the half-lives behind them carry no
                     // citation at all.
                     const amt = D.fmtAmount(s.level) + ' ' + escapeHtml(sr.unit);
                     const extra = sr.breakdown ? sr.breakdown(s.ts) : '';
+                    const expected = sr.predFrom != null && s.ts > sr.predFrom;
                     return series.length === 1
-                        ? `<div class="t-val">${amt}</div>${extra}`
-                        : `<div class="t-val"><span class="ml-dot" style="background:${sr.color}"></span>${escapeHtml(sr.name)}: ${amt}</div>`;
+                        ? `<div class="t-val">${amt}</div>${expected ? '<div class="t-label">if you keep to your schedule</div>' : ''}${extra}`
+                        : `<div class="t-val"><span class="ml-dot" style="background:${sr.color}"></span>${escapeHtml(sr.name)}: ${amt}${expected ? ' <span class="t-label">(expected)</span>' : ''}</div>`;
                 });
                 tip.style.display = '';
                 tip.innerHTML = `<div class="t-label">${D.fmtDate(ts, settings)} · ${D.fmtTime(ts, settings)}</div>${rows.join('')}`;
@@ -612,7 +725,8 @@
             let xTickHtml = '';
             for (let i = 0; i < xTickCount; i++) {
                 const d = data[Math.round(i * (data.length - 1) / Math.max(1, xTickCount - 1))];
-                xTickHtml += `<text x="${x(d.timestamp)}" y="${h - 8}" text-anchor="middle" font-size="${tickFont}" fill="var(--text-3)" font-family="var(--font-mono)">${D.fmtDateShort(d.timestamp)}</text>`;
+                const anchor = xTickCount > 1 && i === xTickCount - 1 ? 'end' : xTickCount > 1 && i === 0 ? 'start' : 'middle';
+                xTickHtml += `<text x="${x(d.timestamp)}" y="${h - 8}" text-anchor="${anchor}" font-size="${tickFont}" fill="var(--text-3)" font-family="var(--font-mono)">${D.fmtDateShort(d.timestamp)}</text>`;
             }
 
             let goalHtml = '';

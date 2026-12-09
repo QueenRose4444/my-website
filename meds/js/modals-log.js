@@ -321,6 +321,9 @@
         const pain = !!set.painTrackingEnabled;
         if (!medsOn && set.weightTrackingEnabled === false && !pain) { toast('Turn on something to track in Settings'); return; }
         if (!meds.length && set.weightTrackingEnabled === false && !pain) { M().addMed(); return; }
+        // Scheduled doses with nothing logged in the last 7 days, across every med being
+        // taken: one row here opens them all as one list (the Meds page has one per med).
+        const missedN = medsOn ? missedCount() : 0;
         const checkinDue = pain && set.painScale === 'dvprs' && window.Pain
             && !window.Pain.checkinDoneOn(S.state.pains, todayYmd());
         const rows = meds.map(m => {
@@ -352,6 +355,11 @@
                     <span class="qicon sm">${Icons.scale}</span>
                     <span class="sheet-main">Log weight</span>
                 </button>` : ''}
+                ${missedN ? `<button class="sheet-row" data-sheet-missed>
+                    <span class="qicon sm">${Icons.history}</span>
+                    <span class="sheet-main">Missed doses</span>
+                    <span class="sheet-sub txt-danger">${missedN} in the last 7 days</span>
+                </button>` : ''}
                 ${medsOn && !meds.length ? `<button class="sheet-row" data-sheet-addmed>
                     <span class="qicon sm">${Icons.plus}</span>
                     <span class="sheet-main">Add a medication</span>
@@ -374,6 +382,7 @@
                     if (e.target.closest('[data-sheet-pain]')) { close(); M().logPain(); }
                     if (e.target.closest('[data-sheet-checkin]')) { close(); M().painCheckin(); }
                     if (e.target.closest('[data-sheet-addmed]')) { close(); M().addMed(); }
+                    if (e.target.closest('[data-sheet-missed]')) { close(); catchUp(null); }
                 });
             },
         });
@@ -500,9 +509,20 @@
                 <button type="button" class="icon-btn xs" data-plan-del title="Remove">✕</button>
             </div>`;
 
+        // Set weekdays: the med's own, or its one usual weekday. Each day's time
+        // is its own clock time, its period's reminder time, or the usual time below.
+        const medDays = D.getScheduleDays(med);
+        const bfDaysInit = medDays.length ? medDays.map(e => e.day)
+            : (D.DAY_NAMES.indexOf(med.scheduleDay) >= 0 ? [med.scheduleDay] : []);
+
+        // A med with nothing logged yet has just been added: leaving here must read as a
+        // choice ("add it, log later"), not as backing out of adding it.
+        const fresh = !S.medDoses(med.id).length;
         openModal({
             title: `Already taking ${med.name}?`,
-            sub: 'Estimates your past doses so charts and levels start out right. Estimated doses get an “est” tag and can be removed later. Just starting this med? Hit Cancel — nothing else needed.',
+            sub: fresh
+                ? `Estimates your past doses so charts and levels start out right. Estimated doses get an “est” tag and can be removed later. Not taking it yet, or just starting? ${med.name} is already added: choose “Log doses later”.`
+                : 'Estimates your past doses so charts and levels start out right. Estimated doses get an “est” tag and can be removed later.',
             bodyHtml: `
                 <div class="field">
                     <label>What dose are you on now? (${escapeHtml(med.unit)})</label>
@@ -523,6 +543,10 @@
                         </div>
                     </div>
                     <div class="field nomb"><label>Usual time of day</label><input type="time" id="bfTime" value="09:00"></div>
+                </div>
+                <div class="field" id="bfDaysField">
+                    <label>Or on set weekdays (e.g. Tue and Fri)</label>
+                    <div class="chip-grp" id="bfDays">${D.DAY_NAMES.map(dn => `<button type="button" class="chip sm ${bfDaysInit.indexOf(dn) >= 0 ? 'active' : ''}" data-bfday="${dn}" aria-pressed="${bfDaysInit.indexOf(dn) >= 0}">${dn.slice(0, 3)}</button>`).join('')}</div>
                 </div>
                 <div class="field-row">
                     <div class="field nomb"><label>Last dose taken on</label><input type="date" id="bfLast" value="${todayYmd()}"></div>
@@ -548,7 +572,7 @@
                 </div>
                 <div class="container-hint" id="bfPreview"></div>`,
             footHtml: `
-                <button class="btn ghost" data-act="cancel">Cancel</button>
+                <button class="btn ghost" data-act="cancel">${fresh ? 'Log doses later' : 'Cancel'}</button>
                 <button class="btn primary" data-act="save">${Icons.wand} Add estimated doses</button>`,
             onMount(modal, close) {
                 const freqDays = () => {
@@ -577,6 +601,7 @@
                         ...(anchor ? { anchor } : {}) };
                 }).filter(sl => /^\d{1,2}:\d{2}$/.test(sl.time) && sl.dose > 0);
 
+                const pickedBfDays = () => Array.from(modal.querySelectorAll('#bfDays .chip.active')).map(c => c.dataset.bfday);
                 const buildOpts = () => {
                     const opts = {
                         med, currentDose,
@@ -587,6 +612,28 @@
                         locations: S.state.settings.shotLocationTrackingEnabled && (!med.type || med.type === 'injection')
                             ? S.state.settings.shotLocations : null,
                     };
+                    const days = pickedBfDays();
+                    if (mode !== 'plan' && days.length) {
+                        const set = S.state.settings;
+                        opts.weekdays = days.map(day => {
+                            const e = medDays.find(x => x.day === day) || {};
+                            const p = e.period ? D.periodById(set, e.period)
+                                : (!e.time && med.schedulePeriod ? D.periodById(set, med.schedulePeriod) : null);
+                            return { day, time: p ? p.remindAt : (e.time || opts.timeOfDay) };
+                        });
+                        // two or more days set the interval; one keeps the one typed above
+                        // (a fortnightly Tuesday med stays fortnightly)
+                        if (days.length >= 2) opts.frequencyDays = Math.round((7 / days.length) * 100) / 100;
+                        else {
+                            // One day keeps the typed interval, anchored on that weekday: the
+                            // last dose moves back to the latest such day on or before the date given.
+                            delete opts.weekdays;
+                            const want = D.DAY_NAMES.indexOf(days[0]);
+                            const last = new Date(opts.lastDoseDate + 'T12:00');
+                            while (want >= 0 && last.getDay() !== want) last.setDate(last.getDate() - 1);
+                            opts.lastDoseDate = D.ymd(last);
+                        }
+                    }
                     if (mode === 'plan') {
                         opts.dailySlots = collectPlanSlots();
                         // daily plans need a start — default to 4 weeks back
@@ -612,7 +659,7 @@
                         const doseLog = D.estimateBackfillDoses(opts);
                         const first = doseLog[0];
                         const tail = mode === 'plan'
-                            ? ` (${opts.dailySlots.length} per day: ${opts.dailySlots.map(sl => `${sl.time} ${sl.dose}${med.unit}`).join(', ')})`
+                            ? ` (${opts.dailySlots.length} per day: ${opts.dailySlots.map(sl => escapeHtml(`${sl.time} ${sl.dose}${med.unit}`)).join(', ')})`
                             : `, ending on ${currentDose}${escapeHtml(med.unit)}`;
                         modal.querySelector('#bfPreview').innerHTML = doseLog.length
                             ? `Will add <strong>${doseLog.length}</strong> estimated dose${doseLog.length === 1 ? '' : 's'} from <strong>${D.fmtDateShort(first.timestamp)}</strong> to <strong>${D.fmtDateShort(doseLog[doseLog.length - 1].timestamp)}</strong>${tail}.`
@@ -626,6 +673,7 @@
                     modal.querySelector('#bfPlan').style.display = mode === 'plan' ? '' : 'none';
                     modal.querySelector('#bfDose').closest('.field').style.display = mode === 'plan' ? 'none' : '';
                     modal.querySelector('#bfFreqVal').closest('.field-row').style.display = mode === 'plan' ? 'none' : '';
+                    modal.querySelector('#bfDaysField').style.display = mode === 'plan' || D.isPRN(med) ? 'none' : '';
                 };
                 applyModeVisibility();
                 preview();
@@ -636,6 +684,14 @@
                     currentDose = parseFloat(b.dataset.dose);
                     modal.querySelectorAll('#bfDose .chip').forEach(c => c.classList.toggle('active', parseFloat(c.dataset.dose) === currentDose));
                     modal.querySelector('#bfSteps').innerHTML = stepRowsHtml();
+                    preview();
+                });
+                modal.querySelector('#bfDays').addEventListener('click', e => {
+                    const b = /** @type {HTMLElement|null} */ (e.target.closest('[data-bfday]'));
+                    if (!b) return;
+                    const on = !b.classList.contains('active');
+                    b.classList.toggle('active', on);
+                    b.setAttribute('aria-pressed', String(on));
                     preview();
                 });
                 modal.querySelector('#bfMode').addEventListener('click', e => {
@@ -661,7 +717,10 @@
                     modal.querySelector(sel).addEventListener('change', preview));
                 modal.querySelector('#bfManual').addEventListener('input', preview);
 
-                modal.querySelector('[data-act="cancel"]').addEventListener('click', close);
+                modal.querySelector('[data-act="cancel"]').addEventListener('click', () => {
+                    if (fresh) toast(`${med.name} is added. Log a dose when you take one`);
+                    close();
+                });
                 modal.querySelector('[data-act="save"]').addEventListener('click', () => {
                     const doseLog = D.estimateBackfillDoses(buildOpts());
                     if (!doseLog.length) { toast('Nothing to add', 'error'); return; }
@@ -699,6 +758,22 @@
                             } else {
                                 const fd = buildOpts().frequencyDays;
                                 if (Math.abs(fd - m.frequency) > 0.01) m.frequency = Math.round(fd * 100) / 100;
+                                // set weekdays become the med's schedule too; a day
+                                // already set keeps its own period or time
+                                const days = pickedBfDays();
+                                const had = D.getScheduleDays(m);
+                                if (days.length === 1) {
+                                    // one day: a weekly-style med on that day (narrowing a set-days med too)
+                                    m.scheduleDay = days[0];
+                                    delete m.scheduleDays;
+                                } else if (days.length >= 2) {
+                                    m.scheduleDay = 'days';
+                                    m.scheduleDays = days.map(day => had.find(x => x.day === day) || { day });
+                                } else if (had.length) {
+                                    // every day unticked on a med that had set days: no set days any more
+                                    m.scheduleDay = 'auto';
+                                    delete m.scheduleDays;
+                                }
                             }
                         }
                     });
@@ -722,36 +797,54 @@
     // not logged, or genuinely skipped, and guessing "taken" would write medication
     // history the user never confirmed. Ticking is the confirmation.
     // ------------------------------------------------
-    function catchUp(med, onDone) {
+    /**
+     * Every missed scheduled dose in the last 7 days, for one med or for all the meds
+     * being taken (no med: the Log sheet's "Missed doses"). PRN meds have no schedule,
+     * so nothing of theirs is ever missed.
+     * @param {Med|null} [only]
+     * @returns {{med: Med, sl: any}[]} oldest first
+     */
+    function missedEntries(only) {
+        const S = Store();
+        const meds = only ? [only] : S.activeMeds().filter(m => !D.isPRN(m));
+        const out = [];
+        const settings = S.state.settings;
+        meds.forEach(m => D.missedDoses(m, S.scheduleDoses(m.id), { days: 7, settings }).forEach(sl => out.push({ med: m, sl })));
+        return out.sort((a, b) => a.sl.ts - b.sl.ts);
+    }
+    const missedCount = () => missedEntries(null).length;
+
+    function catchUp(only, onDone) {
         const S = Store();
         const set = S.state.settings;
-        const missed = D.missedSlots(med, S.scheduleDoses(med.id), { days: 7 });
+        const missed = missedEntries(only || null);
+        const several = new Set(missed.map(e => e.med.id)).size > 1;
 
         if (!missed.length) {
-            toast(`${med.name}: nothing missed in the last 7 days`);
+            toast(only ? `${only.name}: nothing missed in the last 7 days` : 'Nothing missed in the last 7 days');
             return;
         }
 
         // group by day, newest first — that is the order you remember your day in
         const byDay = [];
-        missed.slice().reverse().forEach(sl => {
-            const g = byDay.find(x => x.date === sl.date);
-            (g || (byDay[byDay.push({ date: sl.date, slots: [] }) - 1])).slots.push(sl);
+        missed.slice().reverse().forEach(e => {
+            const g = byDay.find(x => x.date === e.sl.date);
+            (g || (byDay[byDay.push({ date: e.sl.date, slots: [] }) - 1])).slots.push(e);
         });
 
-        const rowHtml = sl => {
+        const rowHtml = ({ med, sl }) => {
             const label = D.slotLabel(sl, set);
             const dose = sl.dose != null ? sl.dose
                 : (med.preferredNextDose != null ? med.preferredNextDose : null);
             return `<label class="cu-row">
-                <input type="checkbox" data-cu="${escapeHtml(String(sl.ts))}" data-cu-dose="${dose != null ? dose : ''}">
-                <span class="cu-time">${escapeHtml(label)}</span>
+                <input type="checkbox" data-cu="${escapeHtml(String(sl.ts))}" data-cu-med="${escapeHtml(med.id)}" data-cu-dose="${dose != null ? dose : ''}">
+                <span class="cu-time">${several ? `<span class="ml-dot" style="background:${escapeHtml(med.color || '#5fc8c8')}"></span>${escapeHtml(med.name)} · ` : ''}${escapeHtml(label)}</span>
                 <span class="cu-dose">${dose != null ? escapeHtml(D.fmtDoseCount(med, dose, S.state.pens)) : '<span class="dim">usual dose</span>'}</span>
             </label>`;
         };
 
         openModal({
-            title: `Catch up — ${med.name}`,
+            title: only ? `Catch up — ${only.name}` : 'Missed doses',
             bodyHtml: `
                 <p class="confirm-text">${missed.length} scheduled dose${missed.length === 1 ? '' : 's'}
                 in the last 7 days ${missed.length === 1 ? 'has' : 'have'} nothing logged against
@@ -806,12 +899,14 @@
                     const chosen = boxes().filter(b => b.checked);
                     const toSkip = skipBox.checked ? boxes().filter(b => !b.checked) : [];
                     if (!chosen.length && !toSkip.length) return;
-                    const fallback = med.preferredNextDose != null ? med.preferredNextDose
+                    const medOf = b => missed.find(e => e.med.id === b.dataset.cuMed).med;
+                    const fallbackFor = med => med.preferredNextDose != null ? med.preferredNextDose
                         : (S.medDoses(med.id)[0] || {}).dose;
                     Store().update(s => {
                         chosen.forEach(b => {
+                            const med = medOf(b);
                             const ts = Number(b.dataset.cu);
-                            const dose = b.dataset.cuDose !== '' ? Number(b.dataset.cuDose) : fallback;
+                            const dose = b.dataset.cuDose !== '' ? Number(b.dataset.cuDose) : fallbackFor(med);
                             if (!(dose > 0)) return;
                             const dt = new Date(ts);
                             s.shots.push({
@@ -832,7 +927,8 @@
                     // After the doses, so a slot that was just logged cannot also be skipped.
                     let skipped = 0;
                     toSkip.forEach(b => {
-                        const dose = b.dataset.cuDose !== '' ? Number(b.dataset.cuDose) : fallback;
+                        const med = medOf(b);
+                        const dose = b.dataset.cuDose !== '' ? Number(b.dataset.cuDose) : fallbackFor(med);
                         if (Store().skipDose({ medId: med.id, at: Number(b.dataset.cu), dose, source: 'app' })) skipped++;
                     });
                     toast([chosen.length ? `${doses(chosen.length)} logged` : '', skipped ? `${doses(skipped)} skipped` : '']
@@ -851,5 +947,5 @@
 
     // Each file adds to the shared namespace rather than replacing it, so app.js can
     // keep one reference and the load order below stops mattering.
-    Object.assign(window.Modals = window.Modals || {}, { logDose, logSheet, logWeight, backfill, catchUp });
+    Object.assign(window.Modals = window.Modals || {}, { logDose, logSheet, logWeight, backfill, catchUp, missedCount });
 })();

@@ -53,8 +53,15 @@
  *                                      getScheduleSlots(), never directly. `count`
  *                                      and `per` remember that the user typed
  *                                      "2 x 5mg" so the editor round-trips it
- * @property {string} [scheduleDay]     'auto' | 'daily' | a weekday name
+ * @property {string} [scheduleDay]     'auto' | 'daily' | a weekday name | 'days' (set
+ *                                      weekdays: see scheduleDays)
  * @property {string} [scheduleTime]    'auto' | 'HH:MM'
+ * @property {ScheduleDay[]} [scheduleDays]  set weekdays, each with its own period or
+ *                                      time. When present it wins over
+ *                                      scheduleDay. Read through MedData.getScheduleDays()
+ * @property {string} [schedulePeriod]  a Period id: the dose is taken in that period
+ *                                      (reminded at its remind-at time) instead of at a
+ *                                      clock time
  * @property {{takeWithinDays?:number, minGapDays?:number, text?:string}} [missedDose]
  *                                      official guidance for a late dose. Absent
  *                                      means "no published advice", and the
@@ -246,6 +253,8 @@
  * @property {boolean} [painTrackingEnabled]
  * @property {string} [quickMode]   '' | 'glp1' | 'adhd' | 'pain' | 'hrt' | 'general': what the
  *                                  person is mainly here for (MedData.QUICK_MODES)
+ * @property {string[]} [presetGroups] preset groups the pickers list (MedData.presetGroupsFor);
+ *                                  missing or empty = all. Hidden ones stay searchable.
  * @property {'nrs'|'dvprs'} [painScale]
  * @property {boolean} [painScaleChosen]  the person picked the scale (it is not just the default)
  * @property {boolean} [painOwnWords]     plain 0-10 with their own description per number
@@ -281,6 +290,31 @@
  * @property {string} [reminderRepeatMin]   '0' (off) | '5' | '10' | '15' | '30': minutes
  *                                      between repeats of an unanswered reminder
  * @property {string} [reminderRepeatTimes] '1' | '2' | '3' | '5': how many repeats
+ * @property {Period[]} [periods]        time-of-day periods; missing = the defaults
+ *                                      Morning 00:00-12:00 (09:00) and Night 12:00-24:00
+ *                                      (21:00). Read through MedData.periodsOf()
+ */
+
+/**
+ * A named time-of-day range with its own reminder time. It decides when the
+ * reminder fires and which period a logged dose counts as; it never makes a dose late.
+ *
+ * @typedef {Object} Period
+ * @property {string} id         stable key a med's schedule refers to ('morning', 'p-...')
+ * @property {string} name       what the person calls it, up to 40 characters
+ * @property {string} start      'HH:MM'
+ * @property {string} end        'HH:MM' or '24:00'; at or before `start` crosses midnight
+ * @property {string} remindAt   'HH:MM': when the reminder for a dose in it fires
+ */
+
+/**
+ * One day of a set-weekday schedule.
+ *
+ * @typedef {Object} ScheduleDay
+ * @property {string} day        a weekday name, 'Monday'
+ * @property {string} [period]   a Period id: taken in that period that day
+ * @property {string} [time]     or a clock time 'HH:MM'; with neither, the med's own
+ *                               period or time applies
  */
 
 /**

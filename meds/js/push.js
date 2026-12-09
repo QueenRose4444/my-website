@@ -105,7 +105,7 @@
             fireAt: at.getTime(),
             title: `${med.name} — none left`,
             body: `Not enough for a dose when you next need it. Time to pick up a new ${cn}.`,
-            url: './', tag: `supply-${med.id}`,
+            url: OPEN_URL, tag: `supply-${med.id}`,
         }];
     }
 
@@ -196,6 +196,8 @@
         return { fireAt: base + k * step, repeat: { ...rule, left: cfg.repeatTimes - k } };
     }
     const REPEAT_UNSUPPORTED_KEY = 'meds-repeat-unsupported';
+    /** Where tapping a reminder opens. The server only accepts a path from the site root. */
+    const OPEN_URL = '/meds/';
     /** True when the last upload asked for repeats and the server did not know them. */
     function repeatUnsupported() {
         try { return localStorage.getItem(REPEAT_UNSUPPORTED_KEY) === '1'; } catch { return false; }
@@ -233,7 +235,7 @@
             .map(sn => ({ sn, at: repeatAt(sn.fireAt, now, cfg) }))
             .filter(x => x.at)
             .map(({ sn, at }) => ({ key: sn.key, fireAt: at.fireAt, title: sn.title, body: sn.body,
-                url: sn.url || './', tag: sn.tag, actions: sn.actions, data: sn.data,
+                url: sn.url && sn.url !== './' ? sn.url : OPEN_URL, tag: sn.tag, actions: sn.actions, data: sn.data,
                 ...(at.repeat ? { repeat: at.repeat } : {}),
                 ...(sn.data && sn.data.snoozeMin ? { snoozeMin: sn.data.snoozeMin } : {}) }));
     }
@@ -269,6 +271,11 @@
             } catch { resolve([]); }
         });
         if (!all.length) { db.close(); return 0; }
+        // In the order they were tapped: the first answer to a reminder is the one that
+        // counts (the Store refuses a second). getAll() returns them in key order, which
+        // put a later "Skip" ahead of an earlier "Taken" for the same reminder.
+        const when = it => Number(it.tappedAt || it.at || 0);
+        all.sort((a, b) => when(a) - when(b));
 
         let applied = 0;
         let skipped = 0;
@@ -340,6 +347,10 @@
     }
 
     function buildSchedule(state) {
+        // A reminder is uploaded until it is past, even inside the server's 30 s early
+        // window: a schedule upload replaces every pending row, so leaving an imminent
+        // one out here deleted it before it was sent. The server itself refuses
+        // to re-add a key and time it has already sent, so it is never sent twice.
         const now = Date.now();
         const horizon = now + 7 * 86400000;
         const set = state.settings || {};
@@ -384,7 +395,7 @@
                         fireAt: med.remindAt,
                         title: `${med.name} — you can take another`,
                         body: 'You asked to be reminded when the gap was up.',
-                        url: './', tag: `allowed-${med.id}`,
+                        url: OPEN_URL, tag: `allowed-${med.id}`,
                     });
                 }
                 continue;
@@ -403,10 +414,17 @@
                 const startDay = new Date(); startDay.setHours(0, 0, 0, 0);
                 // From yesterday, so a late slot still inside its repeats after
                 // midnight is not dropped.
+                // Set weekdays: only the listed days have slots.
+                const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                const onDays = new Set(D.getScheduleDays(med).map(e => e.day));
                 for (let day = -1; day <= 7; day++) {
+                    const dayDate = D.addDays(startDay, day);
+                    if (onDays.size && !onDays.has(DAY_NAMES[dayDate.getDay()])) continue;
                     for (const sl of slots) {
-                        const ymdStr = D.ymd(D.addDays(startDay, day));
-                        const ts = new Date(ymdStr + 'T' + sl.time).getTime();
+                        const ymdStr = D.ymd(dayDate);
+                        // "9:05" from an old save would make an Invalid Date: pad the hour
+                        const hhmm = String(sl.time).replace(/^(\d):/, '0$1:');
+                        const ts = new Date(ymdStr + 'T' + hhmm).getTime();
                         if (isNaN(ts) || ts > horizon) continue;
                         const key = D.doseSlotKey(med, ts, sl.time);
                         const at = dueOrRepeat(ts, key, med.id);
@@ -420,28 +438,35 @@
                             // screen — it is the phrasing the user set it up with.
                             body: `${D.fmtDoseCount(med, dose, state.pens)} — ${D.anchorLabel(sl.anchor)
                                 ? `your ${D.anchorLabel(sl.anchor)} dose` : `${D.fmtTimeStr(sl.time, set)} dose`}`,
-                            url: './', tag: `dose-${med.id}-${sl.time}`,
+                            url: OPEN_URL, tag: `dose-${med.id}-${sl.time}`,
                             ...doseActions(med, dose, ts, set),
                             ...(at.repeat ? { repeat: at.repeat } : {}),
                         });
                     }
                 }
             } else {
-                // interval meds: the predicted dose + the next couple after it
+                // interval meds: the predicted dose + the next couple after it.
+                // A set-weekday or period schedule names its own next
+                // occurrences, each reminded at its remind-at time; the keys are still
+                // by the day, the same as every other once-a-day reminder.
                 let ts = new Date(nd.date).getTime();
+                const planned = Array.isArray(nd.following) ? [ts].concat(nd.following) : null;
                 for (let i = 0; i < 3 && ts <= horizon; i++) {
+                    if (planned) { if (planned[i] == null) break; ts = planned[i]; if (ts > horizon) break; }
                     // Keyed by the DAY it is due, not its place in this list: a key
                     // like "the next one" is the same every week, and a Taken from
                     // last week would make this week's look like a duplicate.
                     const key = D.doseSlotKey(med, ts);
                     const at = dueOrRepeat(ts, key, med.id);
                     if (at) {
+                        // "your Night dose" when that occurrence is in a period
+                        const per = planned ? (i === 0 ? nd.period : (nd.followingPeriods || [])[i - 1]) : null;
                         rows.push({
                             key,
                             fireAt: at.fireAt,
                             title: `${med.name} due`,
-                            body: `${D.fmtDoseCount(med, nd.dose, state.pens)}${set.shotLocationTrackingEnabled && nd.location && (!med.type || med.type === 'injection') ? ' · ' + nd.location : ''}`,
-                            url: './', tag: `dose-${med.id}`,
+                            body: `${D.fmtDoseCount(med, nd.dose, state.pens)}${per ? ` — your ${per.name} dose` : ''}${set.shotLocationTrackingEnabled && nd.location && (!med.type || med.type === 'injection') ? ' · ' + nd.location : ''}`,
+                            url: OPEN_URL, tag: `dose-${med.id}`,
                             // The same buttons as on a multi-daily reminder.
                             ...doseActions(med, nd.dose, ts, set),
                             ...(at.repeat ? { repeat: at.repeat } : {}),
@@ -472,7 +497,7 @@
                         body: remaining < (nd.dose || 0)
                             ? `Not enough left for your next dose. Time to pick up a new ${cn}.`
                             : `About ${daysLeft < 1 ? D.fmtDur(daysLeft) : `${Math.round(daysLeft * 10) / 10} day${daysLeft >= 0.95 && daysLeft < 1.05 ? '' : 's'}`} of doses left. Time to pick up a new ${cn}.`,
-                        url: './', tag: `supply-${med.id}`,
+                        url: OPEN_URL, tag: `supply-${med.id}`,
                     });
                 }
             }
@@ -489,12 +514,24 @@
                     key: `followup:${f.dose.id}`, fireAt: f.dueAt,
                     title: 'How is the pain now?',
                     body: `${f.med.name} should be working by now. Tap to re-rate it.`,
-                    url: './', tag: `followup-${f.dose.id}`,
+                    url: OPEN_URL, tag: `followup-${f.dose.id}`,
                 }));
         }
         rows.sort((a, b) => a.fireAt - b.fireAt);
         return rows.slice(0, 64);
     }
+
+    // The last schedule the server accepted from this page. Every synced change asks
+    // for an upload, from every device with reminders on, and each one rewrites the
+    // whole schedule server-side; an identical one is skipped. A failed upload is
+    // tried again when the device is back online, or after a minute.
+    let lastSent = '';
+    let retryT = null;
+    const retrySoon = () => {
+        clearTimeout(retryT);
+        retryT = setTimeout(() => reschedule(), navigator.onLine === false ? 5 * 60000 : 60000);
+    };
+    window.addEventListener('online', () => { if (retryT) { clearTimeout(retryT); retryT = null; reschedule(); } });
 
     async function reschedule(force) {
         const S = window.Store;
@@ -502,7 +539,18 @@
         if (!S.isLoggedIn()) return;
         try {
             const rows = buildSchedule(S.state);
-            const res = await api('/api/push/schedule', { app: APP, notifications: rows });
+            // Reminders answered here (a dose or skip logged against their key) in the
+            // last 3 days. The server keeps "Remind again" and repeat copies it made
+            // itself, even ones another device asked for, and drops only these.
+            const since = Date.now() - 3 * 86400000;
+            const cancel = [...new Set([...(S.state.shots || []), ...(S.state.skips || [])]
+                .filter(x => typeof x.notifKey === 'string' && x.notifKey && Number(x.timestamp || x.at || 0) >= since)
+                .map(x => x.notifKey))];
+            const body = JSON.stringify({ rows, cancel });
+            if (!force && body === lastSent) return;
+            const res = await api('/api/push/schedule', { app: APP, notifications: rows, cancel });
+            lastSent = body;
+            clearTimeout(retryT); retryT = null;
             // A server from before repeats existed keeps the reminders and ignores the
             // rule, without saying so; its answer has no `repeating`. Settings says it.
             if (rows.some(r => r.repeat)) {
@@ -511,7 +559,10 @@
                     else localStorage.removeItem(REPEAT_UNSUPPORTED_KEY);
                 } catch { /* storage blocked */ }
             }
-        } catch (e) { console.warn('push schedule failed:', e.message); }
+        } catch (e) {
+            console.warn('push schedule failed:', e.message);
+            retrySoon();
+        }
     }
 
     let debounceT = null;

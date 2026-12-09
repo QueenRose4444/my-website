@@ -281,6 +281,24 @@
 
         const medById = new Map(meds.map(m => [m.id, m]));
         const ingByMed = new Map();
+        // The product's own kinetics for the one substance it delivers. A patch,
+        // a gel, an injection or oral semaglutide absorbs and clears its substance
+        // nothing like the substance's reference route (substances.js models those per
+        // product), and product mode already draws them with these numbers
+        // (MedData.medPkParams). Without this, substance mode drew the same doses as a
+        // different curve. Only a single-ingredient product whose substance turns into
+        // nothing downstream: a prodrug's product numbers (Vyvanse's 11 h) describe the
+        // metabolite, not the prodrug itself.
+        const productPk = new Map();
+        const productPkFor = (med, ings) => {
+            if (!productPk.has(med.id)) {
+                const own = ings.length === 1 && typeof D.medPkParams === 'function'
+                    && !S.conversionsFrom(ings[0].substanceId).length
+                    ? D.medPkParams(med, o.userSubstances) : null;
+                productPk.set(med.id, own);
+            }
+            return productPk.get(med.id);
+        };
 
         const bucket = (substance) => {
             let row = out.get(substance.id);
@@ -301,8 +319,10 @@
                 const baseMg = D.ingredientBaseMg(dose.dose, ing);
                 if (!(baseMg > 0)) continue;
 
-                // the substance actually swallowed
-                const own = paramsFor(ing.substance);
+                // the substance actually swallowed, with the product's own kinetics
+                // where it has them (see productPkFor)
+                const prod = productPkFor(med, ings);
+                const own = prod ? { ka: prod.ka, ke: prod.ke, F: prod.F } : paramsFor(ing.substance);
                 // A product can absorb its substance very differently from the
                 // substance's usual route (oral semaglutide: ~1%, not 89%).
                 const productF = (med.bioavailability > 0 && med.bioavailability <= 1) ? med.bioavailability : null;

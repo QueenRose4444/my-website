@@ -29,7 +29,13 @@
             name: S.state.user.name || '',
             // '' = not chosen. A replay starts from what the account already has.
             quickMode: isReplay && D.quickMode(set0.quickMode) ? set0.quickMode : '',
-            importChoice: null,      // 'v1-local' | 'file' | 'fresh'
+            // Preset groups to list. null = not chosen here: they follow the mode
+            // (its groups, or every group with no mode). A replay starts from the account's.
+            groups: isReplay && Array.isArray(set0.presetGroups) && set0.presetGroups.length ? set0.presetGroups.slice() : null,
+            showAllGroups: false,
+            // 'v1-local' | 'file' | 'fresh' | 'keep'. A replay on an account that already has
+            // meds starts on 'keep': nothing imported or reset, and no medication to pick.
+            importChoice: isReplay && S.state.meds.length ? 'keep' : null,
             importedFile: null,      // parsed backup
             preset: null,
             customLater: false,
@@ -42,10 +48,19 @@
 
         let stepIndex = 0;
 
+        // The groups ticked right now: the person's own pick, else the mode's groups,
+        // else all of them.
+        const groupsNow = () => {
+            if (ctx.groups) return ctx.groups;
+            const mode = D.quickMode(ctx.quickMode);
+            const all = D.presetCategories();
+            return mode ? mode.first.filter(c => all.includes(c)) : all;
+        };
+
         const steps = () => {
             const list = ['welcome', 'mode'];
             list.push('import');
-            if (ctx.importChoice !== 'v1-local' && ctx.importChoice !== 'file') list.push('med');
+            if (ctx.importChoice !== 'v1-local' && ctx.importChoice !== 'file' && ctx.importChoice !== 'keep') list.push('med');
             if (ctx.importChoice === 'fresh' && ctx.preset) list.push('history');
             list.push('weight');
             return list;
@@ -82,12 +97,21 @@
                                 <div class="p-meta">${m.sub}</div>
                             </button>`).join('')}
                     </div>
-                    <div class="dim-sm" style="margin-top:10px">More than one, or something else? Leave it unpicked: everything is still there.</div>`;
+                    <div class="dim-sm" style="margin-top:10px">More than one, or something else? Leave it unpicked: everything is still there.</div>
+                    <div class="field" style="margin-top:16px">
+                        <label>Medication groups to show when you add one</label>
+                        <div class="chip-grp" id="obGroups">
+                            ${D.presetCategories().map(c => `<button type="button" class="chip sm ${groupsNow().includes(c) ? 'active' : ''}" data-group="${escapeHtml(c)}" aria-pressed="${groupsNow().includes(c)}">${escapeHtml(c)}</button>`).join('')}
+                        </div>
+                        <div class="dim-sm" style="margin-top:6px">The others are still found by search and by “Show all groups”. Change this in Settings any time.</div>
+                    </div>`;
             }
 
             if (step === 'import') {
-                title = 'Bring your data with you';
-                sub = 'Import from the old meds page, a backup file, or start fresh.';
+                const hasData = isReplay && S.state.meds.length > 0;
+                title = hasData ? 'Your data' : 'Bring your data with you';
+                sub = hasData ? 'Keep what is here, import more, or add another medication.'
+                    : 'Import from the old meds page, a backup file, or start fresh.';
                 const opt = (key, label, desc, disabled) => `
                     <button class="preset ${ctx.importChoice === key ? 'active' : ''}" data-import="${key}" ${disabled ? 'disabled' : ''}>
                         <div class="p-name">${label}</div>
@@ -107,7 +131,10 @@
                     <div class="preset-grid one-col">
                         ${v1Local ? opt('v1-local', 'Import this browser’s copy of the old meds page', v1Desc) : ''}
                         ${opt('file', 'Import a backup file (recommended)', 'JSON export from the old or new site — always your freshest data')}
-                        ${opt('fresh', 'Start fresh', 'Set everything up from scratch')}
+                        ${hasData ? opt('keep', 'Keep my data', `Nothing is imported or reset: your ${S.state.meds.length} medication${S.state.meds.length === 1 ? '' : 's'} and history stay as they are`) : ''}
+                        ${hasData
+                            ? opt('fresh', 'Add another medication', 'Pick a medication to add next; everything already here stays')
+                            : opt('fresh', 'Start fresh', 'Set everything up from scratch')}
                     </div>
                     <div class="field" id="obFileWrap" style="display:${ctx.importChoice === 'file' ? '' : 'none'};margin-top:10px">
                         <label>Backup file</label>
@@ -125,13 +152,16 @@
                         <div class="p-name">${p.name}<span class="p-type">${p.type}</span></div>
                         <div class="p-meta">${p.generic} · ${D.fmtFreq(p.frequency)}</div>
                     </button>`;
+                const g = D.presetGroupsFor({ quickMode: ctx.quickMode }, groupsNow());
+                const cats = ctx.showAllGroups ? g.shown.concat(g.hidden) : g.shown;
                 body = `
                     <div class="preset-grid">
-                        ${D.categoryOrderFor(ctx.quickMode).map(cat => {
+                        ${cats.map(cat => {
                             const group = D.MED_PRESETS.filter(p => p.category === cat);
                             if (!group.length) return '';
-                            return `<div class="preset-cat">${cat}</div>` + group.map(presetCard).join('');
+                            return `<div class="preset-cat">${escapeHtml(cat)}</div>` + group.map(presetCard).join('');
                         }).join('')}
+                        ${!ctx.showAllGroups && g.hidden.length ? `<button type="button" class="btn small ghost preset-more" id="obShowAll">Show all groups (${g.hidden.length} more)</button>` : ''}
                     </div>
                     <button class="link no-ml" id="obCustomLater">${ctx.customLater ? '✓ ' : ''}I'll set up a custom med after</button>`;
                 canNext = !!ctx.preset || ctx.customLater;
@@ -268,6 +298,18 @@
                     }
                     render();
                 }));
+                overlay.querySelectorAll('[data-group]').forEach(b => b.addEventListener('click', () => {
+                    const cur = groupsNow().slice();
+                    const i = cur.indexOf(b.dataset.group);
+                    if (i >= 0) cur.splice(i, 1); else cur.push(b.dataset.group);
+                    ctx.groups = cur;
+                    render();
+                }));
+            }
+
+            if (step === 'med') {
+                const more = overlay.querySelector('#obShowAll');
+                if (more) more.addEventListener('click', () => { ctx.showAllGroups = true; render(); });
             }
 
             if (step === 'import') {
@@ -429,6 +471,9 @@
                 if (ctx.name) s.user.name = ctx.name;
                 s.settings.onboardedAt = Date.now();
                 s.settings.quickMode = D.quickMode(ctx.quickMode) ? ctx.quickMode : '';
+                // Every group (or none) ticked is the same as not choosing: list them all.
+                const picked = groupsNow().filter(c => D.presetCategories().includes(c));
+                s.settings.presetGroups = picked.length && picked.length < D.presetCategories().length ? picked : [];
                 s.settings.weightTrackingEnabled = ctx.trackWeight;
                 s.settings.painTrackingEnabled = !!ctx.trackPain;
                 if (ctx.trackWeight) {
@@ -481,8 +526,9 @@
         overlay = document.createElement('div');
         overlay.className = 'onb-back';
         document.body.appendChild(overlay);
-        if (isReplay) {
-            // replays shouldn't re-offer imports that would duplicate data
+        if (isReplay && !ctx.importChoice) {
+            // replays shouldn't re-offer imports that would duplicate data; an account
+            // with meds starts on 'keep' instead (set above)
             ctx.importChoice = 'fresh';
         }
         render();
