@@ -26,6 +26,7 @@ declare global {
         Substances: any;
         /** pain.js — body areas, the pain scales, and the arithmetic. */
         Pain: any;
+        DueNow: any;
         /** pain-chart.js — pain over time, as SVG. */
         PainChart: any;
         /** report.js — the doctor-visit spreadsheet. */

@@ -41,14 +41,17 @@
 
     function watchResize(wrap, render) {
         if (wrap._ro) wrap._ro.disconnect();
-        let lastW = wrap.clientWidth;
+        let lastW = wrap.clientWidth, lastH = wrap.clientHeight;
         wrap._ro = new ResizeObserver(() => {
             // Taken out of the page (the dashboard rebuilt itself): its width drops to 0,
             // which is not a resize. Redrawing it would also overwrite where the chart
             // that replaced it has been moved to, since both share one element id.
             if (!wrap.isConnected) { wrap._ro.disconnect(); wrap._ro = null; return; }
-            if (Math.abs(wrap.clientWidth - lastW) > 4) {
+            // Height counts as well: the weight chart takes the height of its card, and a
+            // drawing stretched to a new height would have squashed text.
+            if (Math.abs(wrap.clientWidth - lastW) > 4 || Math.abs(wrap.clientHeight - lastH) > 4) {
                 lastW = wrap.clientWidth;
+                lastH = wrap.clientHeight;
                 render();
             }
         });
@@ -74,6 +77,7 @@
     const DAY_MS = 86400000;
     const DRAG_START_PX = 6;      // sideways movement before a press counts as a drag
     const ARROW_STEP = 0.5;       // one arrow press moves half of what is on screen
+    const GOTO_MARGIN = 0.15;     // "show it" leaves this much of the window after the point
 
     // How far back from "now" each chart has been moved, in ms. Kept by the chart's
     // element id for this visit only: the dashboard rebuilds its chart elements on
@@ -168,7 +172,9 @@
             if (!btn || !wrap.contains(btn)) return;
             const p = wrap._pan, which = btn.dataset.pan;
             const step = p.windowMs * ARROW_STEP;
+            // "at": move so that the moment named on the button is in view, near the right edge
             const moved = which === 'now' ? moveTo(0)
+                : which === 'at' ? moveTo(Date.now() - Number(btn.dataset.at) - p.windowMs * GOTO_MARGIN)
                 : moveTo(p.state.offset + (which === 'back' ? step : -step));
             if (!moved) return;
             const hadFocus = document.activeElement === btn;
@@ -542,7 +548,23 @@
             wrap.dataset.to = String(Math.round(winEnd));
 
             if (data.length < 2) {
-                emptyState(wrap, 'Not enough data', 'Log at least two weights for this range');
+                // Nothing to draw. Say what there is instead of "not enough data": after a
+                // break from logging, every weight is older than a short range, and the
+                // chart looked broken when it was only looking at the wrong weeks.
+                const prev = before.length ? before[before.length - 1] : null;
+                if (!sorted.length) {
+                    emptyState(wrap, 'No weights yet', 'Log a weight to start the trend');
+                } else if (sorted.length < 2) {
+                    emptyState(wrap, 'One weight so far', 'Log another to see the trend');
+                } else if (prev) {
+                    emptyState(wrap, 'No weights in this range', pan.offset > 0
+                        ? `The one before it was logged on ${D.fmtDate(prev.timestamp, settings)}`
+                        : `Your last weight was logged on ${D.fmtDate(prev.timestamp, settings)}`);
+                    wrap.querySelector('.empty').insertAdjacentHTML('beforeend',
+                        `<button type="button" class="btn small" data-pan="at" data-at="${Math.round(prev.timestamp)}">Show it</button>`);
+                } else {
+                    emptyState(wrap, 'Not enough data', 'Log at least two weights for this range');
+                }
                 // the arrows stay: an empty stretch must not be a dead end
                 wrap.insertAdjacentHTML('beforeend', panControlHtml(panInfo));
                 panInfo.msPerPx = windowMs / Math.max(1, wrap.clientWidth || 600);

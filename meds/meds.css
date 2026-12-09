@@ -517,6 +517,50 @@ button.link.no-ml { margin-left: 0; }
 .chart-wrap.tall { height: 260px; }
 @media (max-width: 640px) { .chart-wrap { height: 200px; --pan-h: 36px; } .chart-wrap.tall { height: 220px; } }
 .chart-wrap svg { width: 100%; height: 100%; display: block; }
+/* Beside a taller calendar the weight chart takes the height of its card, so the card
+   has no empty band under the plot. The drawing is out of the flow there: the card's
+   height must never depend on what was drawn in it. */
+@media (min-width: 1025px) {
+    .main-grid > .chart-card { display: flex; flex-direction: column; }
+    .main-grid > .chart-card > .chart-wrap.tall { flex: 1 1 260px; height: auto; min-height: 260px; }
+    .main-grid > .chart-card > .chart-wrap.tall > svg { position: absolute; inset: 0; }
+}
+/* Due now: one row per medication that is due, with Taken and Skip. On the dashboard
+   it is a card; at the top of the Log sheet it has no frame of its own. */
+.due-card { margin-bottom: var(--gap); }
+.due-sheet { margin-bottom: 14px; }
+.due-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; min-height: 28px; }
+.due-list { display: flex; flex-direction: column; gap: 8px; }
+.due-row {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+    padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2);
+}
+.due-row.is-late { border-color: rgba(237, 107, 94, 0.4); }
+.due-main {
+    display: flex; align-items: center; gap: 8px; flex: 1 1 180px; min-width: 0;
+    padding: 2px 0; text-align: left; background: none; border: 0; color: inherit; cursor: pointer;
+}
+.due-main .ml-dot { flex: none; width: 10px; height: 10px; margin-right: 0; }
+.due-text { display: flex; flex-direction: column; min-width: 0; }
+.due-name { font-weight: 600; overflow-wrap: anywhere; }
+.due-dose { font-weight: 400; color: var(--text-2); }
+.due-when { font-size: 12.5px; color: var(--text-3); }
+.due-row.is-late .due-when { color: var(--danger); }
+.due-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.due-acts .btn { min-height: 34px; padding: 6px 12px; font-size: 13px; }
+.due-note { margin-top: 8px; }
+@media (max-width: 640px) {
+    .due-acts { width: 100%; }
+    .due-acts .btn { flex: 1; min-height: 42px; font-size: 14px; }
+}
+
+/* What a chart says when it has nothing to draw: in the middle of its box. */
+.chart-wrap > .empty {
+    position: absolute; inset: 0; padding: 0 20px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.chart-wrap > .empty .btn { margin-top: 12px; }
+@media (max-width: 640px) { .chart-wrap > .empty .btn { min-height: 36px; padding: 6px 14px; font-size: 13px; } }
 /* A chart that can be moved in time: drag it sideways (touch-action above leaves the
    vertical swipe to the page), or use the arrows in its top right corner. */
 .chart-wrap.pannable { cursor: grab; user-select: none; -webkit-user-select: none; }
@@ -1614,7 +1658,14 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
 .dvprs-card { width: 100%; max-width: 560px; height: auto; display: block; margin: 4px 0 10px; border-radius: 8px; background: #fff; }
 .pain-levels { display: grid; gap: 6px; }
 .pain-levels.nrs { grid-template-columns: repeat(11, minmax(0, 1fr)); }
-.pain-levels.dvprs { grid-template-columns: 1fr; }
+.pain-levels.dvprs, .pain-levels.own { grid-template-columns: 1fr; }
+.pain-offer { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between;
+    padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--accent); border-radius: 10px; font-size: 13px; color: var(--text-2); }
+.pain-offer > span:first-child { flex: 1 1 240px; }
+.pain-words { display: grid; gap: 6px; margin-top: 10px; }
+.pw-row { display: flex; align-items: center; gap: 8px; }
+.pw-row .pl-num { font-weight: 700; min-width: 1.6em; text-align: center; }
+.pw-row input { flex: 1; min-width: 0; }
 .pain-level {
     display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 10px;
     background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 8px;

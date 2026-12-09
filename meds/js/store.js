@@ -127,7 +127,11 @@
         quickMode: '',
         // Pain tracking is opt-in: off means no Log row, no history tab, no prompts.
         painTrackingEnabled: false,
-        painScale: 'nrs',             // 'nrs' | 'dvprs'
+        painScale: 'dvprs',           // 'dvprs' (words for every number) | 'nrs' (plain 0-10)
+        painScaleChosen: false,       // true once the person has picked a scale themselves
+        painOwnWords: false,          // plain 0-10 with the person's own description per number
+        painWords: [],                // those descriptions, index = the number (0-10)
+        painWordSet: '',              // or a published set of descriptions on the plain 0-10 ('mankoski')
         painQuickFields: [],          // pain details shown up front instead of under "More detail"
         // How meds are ordered wherever one is picked: 'smart' | 'most' | 'time' | 'az' | 'custom'
         medPickerOrder: 'smart',
@@ -164,6 +168,8 @@
         reminderButtons: 'taken,snooze,skip',
         reminderSnoozeMin: '5',     // how long "Remind again" waits: 5 | 10 | 15 | 30
         reminderTakenAt: 'due',     // "Taken" logs the dose when it was DUE, or at the 'tap'
+        dueNowList: true,           // the list of due doses with Taken and Skip buttons
+        dueSoonMin: '60',           // list a dose this many minutes before it is due: 0 | 30 | 60 | 90
         reminderRepeatMin: '0',     // send an unanswered reminder again every N min: 0 (off) | 5 | 10 | 15 | 30
         reminderRepeatTimes: '3',   // and how many times: 1 | 2 | 3 | 5
         textScale: 'md',   // mobile text zoom: md | lg | xl
@@ -454,6 +460,17 @@
             // A skip is only "this med, this slot": anything without both is dropped.
             out.skips = (Array.isArray(out.skips) ? out.skips : []).filter(x => x && x.id && x.medId && x.timestamp);
             out.pens = out.pens || [];
+
+            // The described scale became the default on 2026-11-16. A saved 'nrs' from
+            // before then was only the old default: it moves over, unless the person has
+            // entries on the plain scale (they are offered the described one in the pain
+            // form, not switched under their history) or has picked a scale since.
+            if (out.settings.painScale !== 'nrs' && out.settings.painScale !== 'dvprs') out.settings.painScale = 'dvprs';
+            if (out.settings.painScale === 'nrs' && !out.settings.painScaleChosen
+                && !out.pains.some(x => x.scale === 'nrs')) out.settings.painScale = 'dvprs';
+            out.settings.painWords = window.Pain ? window.Pain.cleanWords(out.settings.painWords)
+                : (Array.isArray(out.settings.painWords) ? out.settings.painWords : []);
+            if (window.Pain ? !window.Pain.WORD_SETS[out.settings.painWordSet] : typeof out.settings.painWordSet !== 'string') out.settings.painWordSet = '';
 
             // TYPES, checked once here, because every renderer trusts them. Whatever
             // arrives from storage, a sync or an imported file passes through this, and a

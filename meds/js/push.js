@@ -349,9 +349,14 @@
         /** When the dose reminder for the slot at `ts` should next be sent: at `ts`
          *  while that is ahead; after it, only while the slot is unanswered and has
          *  repeats to come (see repeatAt). */
+        const keyDone = key => (state.shots || []).some(x => x.notifKey === key)
+            || (state.skips || []).some(k => k.notifKey === key);
         const dueOrRepeat = (ts, key, medId) => {
             const at = repeatAt(ts, now, cfg);
-            if (!at || ts > now) return at;
+            if (!at) return at;
+            // Not due yet but already answered: a dose logged ahead of time from the
+            // Due now list carries its slot's key, and needs no reminder.
+            if (ts > now) return keyDone(key) ? null : at;
             if (snoozed.has(key)) return null;   // its snoozed copy carries on from its own time
             return snoozeDone({ key, data: { medId, slotTs: ts } }, state) ? null : at;
         };
@@ -403,7 +408,7 @@
                         const ymdStr = D.ymd(D.addDays(startDay, day));
                         const ts = new Date(ymdStr + 'T' + sl.time).getTime();
                         if (isNaN(ts) || ts > horizon) continue;
-                        const key = `dose:${med.id}:${ymdStr}:${sl.time}`;
+                        const key = D.doseSlotKey(med, ts, sl.time);
                         const at = dueOrRepeat(ts, key, med.id);
                         if (!at) continue;
                         const dose = sl.dose != null ? sl.dose : nd.dose;
@@ -428,7 +433,7 @@
                     // Keyed by the DAY it is due, not its place in this list: a key
                     // like "the next one" is the same every week, and a Taken from
                     // last week would make this week's look like a duplicate.
-                    const key = `dose:${med.id}:${D.ymd(new Date(ts))}`;
+                    const key = D.doseSlotKey(med, ts);
                     const at = dueOrRepeat(ts, key, med.id);
                     if (at) {
                         rows.push({

@@ -167,6 +167,9 @@
  * @property {string|null} [penId]      the container it came from, or null for
  *                                      unassigned. Deleting a container MUST null
  *                                      this — see Store.deleteContainer
+ * @property {string} [notifKey]        the reminder slot this dose answered (see
+ *                                      MedData.doseSlotKey), when it was logged from a
+ *                                      reminder or the Due now list
  * @property {boolean} [estimated]      created by the backfill estimator rather than
  *                                      logged by the user. clearEstimated() removes
  *                                      exactly these, and their containers
@@ -244,6 +247,10 @@
  * @property {string} [quickMode]   '' | 'glp1' | 'adhd' | 'pain' | 'hrt' | 'general': what the
  *                                  person is mainly here for (MedData.QUICK_MODES)
  * @property {'nrs'|'dvprs'} [painScale]
+ * @property {boolean} [painScaleChosen]  the person picked the scale (it is not just the default)
+ * @property {boolean} [painOwnWords]     plain 0-10 with their own description per number
+ * @property {string[]} [painWords]       those descriptions, index = the number
+ * @property {string} [painWordSet]       or a published set of descriptions ('mankoski'); '' for none
  * @property {string[]} [painQuickFields]  of 'kind' | 'context' | 'coping' | 'note'
  * @property {'smart'|'most'|'time'|'az'|'custom'} [medPickerOrder]
  * @property {string[]} [medCustomOrder]
@@ -269,6 +276,8 @@
  *                                      'taken,snooze,skip' and its subsets, or 'none'
  * @property {string} [reminderSnoozeMin] '5' | '10' | '15' | '30' minutes
  * @property {'due'|'tap'} [reminderTakenAt]  when a reminder's Taken logs the dose
+ * @property {boolean} [dueNowList]       show the list of due doses with Taken and Skip
+ * @property {string} [dueSoonMin]        minutes before due that a dose is listed: '0'|'30'|'60'|'90'
  * @property {string} [reminderRepeatMin]   '0' (off) | '5' | '10' | '15' | '30': minutes
  *                                      between repeats of an unanswered reminder
  * @property {string} [reminderRepeatTimes] '1' | '2' | '3' | '5': how many repeats

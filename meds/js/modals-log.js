@@ -316,7 +316,8 @@
         const set = S.state.settings;
         // In the order the person picks from (Settings > Medication order; Smart by default).
         const medsOn = set.medsTrackingEnabled !== false;
-        const meds = medsOn ? D.orderMedsForPicker(S.state.meds, S.state.shots, set, undefined, S.state.skips) : [];
+        // A stopped medication is not offered here (and is never "overdue"): restart it first.
+        const meds = medsOn ? D.orderMedsForPicker(S.activeMeds(), S.state.shots, set, undefined, S.state.skips) : [];
         const pain = !!set.painTrackingEnabled;
         if (!medsOn && set.weightTrackingEnabled === false && !pain) { toast('Turn on something to track in Settings'); return; }
         if (!meds.length && set.weightTrackingEnabled === false && !pain) { M().addMed(); return; }
@@ -325,7 +326,7 @@
         const rows = meds.map(m => {
             const nd = D.predictNextDose(m, S.scheduleDoses(m.id), set);
             const late = nd ? D.lateDoseStatus(m, nd) : null;
-            const sub = !nd ? 'no doses yet'
+            const sub = !nd ? (D.isPRN(m) && S.medDoses(m.id).length ? 'when needed' : 'no doses yet')
                 : late ? 'overdue'
                 : `next ${D.slotLabel(nd, set)} ${D.dayLabel(nd.date).toLowerCase()} · ${D.fmtDoseCount(m, nd.dose, S.state.pens)}`;
             return `<button class="sheet-row" data-sheet-med="${escapeHtml(m.id)}">
@@ -336,7 +337,7 @@
         }).join('');
         openModal({
             title: 'Log…',
-            bodyHtml: `<div class="sheet-rows">
+            bodyHtml: `${medsOn ? window.DueNow.sheetHtml() : ''}<div class="sheet-rows">
                 ${rows}
                 ${pain ? `<button class="sheet-row" data-sheet-pain>
                     <span class="qicon sm">${Icons.pain}</span>
@@ -358,6 +359,9 @@
             </div>`,
             onMount(modal, close) {
                 modal.addEventListener('click', e => {
+                    // a name in the Due now list opens the full form (due-now.js does
+                    // that); this sheet only has to get out of its way
+                    if (e.target.closest('[data-due="open"]')) { close(); return; }
                     const medBtn = e.target.closest('[data-sheet-med]');
                     if (medBtn) {
                         const id = medBtn.dataset.sheetMed;

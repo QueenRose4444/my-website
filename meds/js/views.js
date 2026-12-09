@@ -915,6 +915,7 @@
         el.innerHTML = `
             ${showMeds ? medSwitcherHtml(d, true) : ''}
             ${allMode || !showMeds ? '' : bannerHtml(d)}
+            ${showMeds ? window.DueNow.cardHtml() : ''}
             ${!showMeds && !showWeight && !showPain ? `<div class="card empty"><div class="em-title">Nothing is being tracked</div>
                 <div class="dim-sm">Turn on medications, weight or pain in Settings.</div></div>` : ''}
             ${heroHtml}
@@ -1099,7 +1100,8 @@
                     const score = checkin
                         ? escapeHtml(P.DVPRS_SUPPLEMENTAL.map(q => q.key + ' ' + x[q.key]).join(' · '))
                         : `<span class="pain-score ${band ? 'band-' + band : ''}">${escapeHtml(String(x.score))}/10</span>${x.scale === 'dvprs'
-                            ? ' <span class="dim-sm">' + escapeHtml(P.SCALES.dvprs.levels[x.score] || '') + '</span>' : ''}`;
+                            ? ' <span class="dim-sm">' + escapeHtml(P.SCALES.dvprs.levels[x.score] || '') + '</span>'
+                            : x.words ? ' <span class="dim-sm">' + escapeHtml(x.words) + '</span>' : ''}`;
                     const detail = checkin ? '' : [x.type ? label(P.KINDS, x.type) : '', (x.context || []).map(c => label(P.CONTEXTS, c)).join(', '),
                         x.coping ? label(P.COPING, x.coping) : '', x.note || ''].filter(Boolean).map(escapeHtml).join(' · ');
                     return `<tr>

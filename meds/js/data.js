@@ -1777,7 +1777,17 @@
                 .map(sl => { const [h, m] = sl.time.split(':').map(Number); return { mins: (h || 0) * 60 + (m || 0), dose: sl.dose, anchor: sl.anchor || null }; })
                 .sort((a, b) => a.mins - b.mins);
             const lastMins = lastDt.getHours() * 60 + lastDt.getMinutes();
-            const near = slots.findIndex(sl => Math.abs(sl.mins - lastMins) <= 90);
+            // Which slot was that dose? One logged from a reminder or the Due now list
+            // says so itself (its key ends in the slot's time). Otherwise the NEAREST
+            // slot within 90 minutes: with slots under three hours apart the first one
+            // in range is not always the right one.
+            // (A key for another day's slot is not used: a late dose counts by its time.)
+            const lastKey = typeof last.notifKey === 'string' ? last.notifKey : '';
+            let near = slots.findIndex(sl => lastKey.endsWith(`:${last.date}:${minsToHm(sl.mins)}`));
+            if (near < 0) {
+                let best = 91;
+                slots.forEach((sl, i) => { const d = Math.abs(sl.mins - lastMins); if (d < best) { best = d; near = i; } });
+            }
             let slot = near >= 0 ? slots[near + 1] : slots.find(sl => sl.mins > lastMins + 15);
             nextDate = new Date(lastDt);
             if (!slot) { slot = slots[0]; nextDate.setDate(nextDate.getDate() + 1); }
@@ -2261,6 +2271,22 @@
         return f > 0 ? f : 7;
     }
 
+    /**
+     * The key of one dose slot: the string a reminder for that slot is filed under, so
+     * a dose or a skip that carries it answers that reminder wherever it was recorded.
+     * A medication taken more than once a day is keyed by day and time, so that each
+     * of the day's doses has its own key; any other by the day.
+     * @param {Med} med
+     * @param {number} dueTs       when the dose is due
+     * @param {string} [slotTime]  'HH:MM' of the slot, for a medication with set times
+     */
+    function doseSlotKey(med, dueTs, slotTime) {
+        const due = new Date(dueTs), day = ymd(due);
+        if (freqOf(med) >= 0.95) return `dose:${med.id}:${day}`;
+        const time = getScheduleSlots(med).length >= 2 && slotTime ? slotTime : hm(due);
+        return `dose:${med.id}:${day}:${time}`;
+    }
+
     function fmtFreq(days) {
         // null/undefined is PRN, and means something different from "unknown". Checked
         // before the NaN guard below, which would otherwise swallow it into '—'.
@@ -2393,7 +2419,7 @@
         ingredientLedger, nextSafeTime, ceilingCheck, concurrentNsaids,
         nextAllowedDose, hasDoseTiming,
         recomputeContainerState, supplyByDose, suggestContainerForDose,
-        isPRN, freqOf, orderMedsForPicker, medPeakHours,
+        isPRN, freqOf, orderMedsForPicker, medPeakHours, doseSlotKey,
         inferContainersFromDoses, estimateBackfillDoses, predictNextDose,
         detectSchedule, lateDoseStatus, niceStep, DAY_NAMES,
         SCHEDULE_ANCHORS, anchorLabel, slotLabel, missedSlots, withSkips,

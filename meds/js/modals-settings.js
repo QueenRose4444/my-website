@@ -356,10 +356,16 @@
                     <div class="setting-row"><span class="sr-sub">Track pain</span>
                         <div class="toggle ${set.painTrackingEnabled ? 'on' : ''}" data-toggle="painTrackingEnabled"></div></div>
                     ${set.painTrackingEnabled ? `<div class="setting-row"><span class="sr-sub">Scale</span>
-                        <div class="chip-grp">${chip('painScale', 'nrs', '0-10', set.painScale)}${chip('painScale', 'dvprs', 'DVPRS', set.painScale)}</div></div>
-                    <div class="dim-sm">${set.painScale === 'dvprs'
-                        ? 'The Defense and Veterans Pain Rating Scale: each number has words for how it affects you, and it comes with a short daily check-in (activity, sleep, mood, stress).'
-                        : 'A plain 0-10: 0 is no pain, 10 is pain as bad as you can imagine.'}</div>
+                        <div class="chip-grp">${['dvprs', 'mankoski', 'nrs', 'own'].map(v => chip('painScale', v,
+                            { dvprs: 'Described: DVPRS', mankoski: 'Described: Mankoski', nrs: 'Plain 0-10', own: 'My own words' }[v], window.Pain.scaleChoice(set))).join('')}</div></div>
+                    <div class="dim-sm">${{
+                        dvprs: 'The Defense and Veterans Pain Rating Scale (DVPRS): each number has words for how it affects you, and it comes with a short daily check-in (activity, sleep, mood, stress). It is a tested scale, used exactly as published.',
+                        mankoski: `The Mankoski Pain Scale: each number says what the pain stops you doing. Andrea Mankoski, a patient, wrote it to explain her pain to her doctors. One study of 200 US veterans with long-term pain found it valid and reliable, and it was the scale they most often preferred (<a href="${window.Pain.WORD_SETS.mankoski.study.url}" target="_blank" rel="noopener noreferrer">${window.Pain.WORD_SETS.mankoski.study.label}</a>). ${window.Pain.WORD_SETS.mankoski.credit} Shown without its column on which painkillers work at each level.`,
+                        nrs: 'A plain 0-10: 0 is no pain, 10 is pain as bad as you can imagine.',
+                        own: 'A plain 0-10 with your own description on each number. You can copy in any scale you like, such as one from your pain clinic.',
+                    }[window.Pain.scaleChoice(set)]}</div>
+                    ${window.Pain.scaleChoice(set) === 'own' ? `<div class="setting-row"><span class="sr-sub">${window.Pain.ownWords(set) ? 'Your descriptions' : 'Nothing written yet'}</span>
+                        <button class="btn small" id="painWordsBtn">${Icons.edit} ${window.Pain.ownWords(set) ? 'Edit' : 'Write them'}</button></div>` : ''}
                     <div class="setting-row"><span class="sr-sub">Up front when logging</span>
                         <div class="chip-grp">${[['kind', 'Kind'], ['context', 'When'], ['coping', 'Carry on?'], ['note', 'Note']].map(([k, l]) =>
                             `<button class="chip ${(set.painQuickFields || []).includes(k) ? 'active' : ''}" data-pq="${k}">${l}</button>`).join('')}</div></div>
@@ -410,6 +416,14 @@
                     <div class="setting-row"><span class="sr-sub">Weight chart</span><div class="toggle ${set.showWeight ? 'on' : ''}" data-toggle="showWeight"></div></div>
                     <div class="setting-row"><span class="sr-sub">Calendar</span><div class="toggle ${set.showCalendar ? 'on' : ''}" data-toggle="showCalendar"></div></div>
                     <div class="setting-row"><span class="sr-sub">Stats grid</span><div class="toggle ${set.showStats ? 'on' : ''}" data-toggle="showStats"></div></div>
+                    <div class="setting-row"><span class="sr-sub">Due now list</span><div class="toggle ${set.dueNowList !== false ? 'on' : ''}" data-toggle="dueNowList"></div></div>
+                    ${set.dueNowList !== false ? `<div class="setting-row"><span class="sr-sub">List a dose before it is due</span>
+                        <div class="chip-grp">${window.DueNow.LEAD_CHOICES.map(n => chip('dueSoonMin', String(n),
+                            n === 0 ? 'Not before' : n === 60 ? '1 hour' : n + ' min', String(window.DueNow.config(set).leadMin))).join('')}</div></div>
+                    <div class="setting-row"><span class="sr-sub">Its "Taken" logs the dose at</span>
+                        <div class="chip-grp">${chip('reminderTakenAt', 'due', 'the time it was due', window.DueNow.config(set).takenAt)}${
+                            chip('reminderTakenAt', 'tap', 'the time I press', window.DueNow.config(set).takenAt)}</div></div>
+                    <div class="dim-sm">Doses that are due get Taken and Skip buttons on the dashboard and in the Log sheet, so several can be ticked off at once. A dose that is not due yet is always logged at the time you press. The same choice is used by the Taken button on a reminder.</div>` : ''}
                     <div class="setting-row"><span class="sr-sub">Med graph: days ahead</span>
                         <span style="display:inline-flex;gap:6px;align-items:center">
                             <button class="chip ${set.medProjection === 'auto' || set.medProjection == null ? 'active' : ''}" data-act="proj-auto">Auto</button>
@@ -504,11 +518,23 @@
                     if (key === 'goalKg' || key === 'startKg') val = parseFloat(val);
                     // a mode also switches on the parts it uses: one rule, in MedData
                     if (key === 'quickMode') D.applyQuickMode(s.settings, val);
+                    // The choices other than the DVPRS are all the plain 0-10: bare, with a
+                    // published set of descriptions on it, or with the person's own.
+                    else if (key === 'painScale') {
+                        s.settings.painScale = val === 'dvprs' ? 'dvprs' : 'nrs';
+                        s.settings.painOwnWords = val === 'own';
+                        s.settings.painWordSet = window.Pain.WORD_SETS[val] ? val : '';
+                        s.settings.painScaleChosen = true;
+                    }
                     else s.settings[key] = val;
                 });
+                // Choosing your own words with none written yet goes straight to writing them.
+                if (key === 'painScale' && val === 'own' && !window.Pain.ownWords(S.state.settings)) window.Modals.painWords(render);
                 if (key === 'theme' || key === 'accent' || key === 'textScale') window.App.applyTheme();
                 render();
             }));
+            const wordsBtn = $('#painWordsBtn', drawer);
+            if (wordsBtn) wordsBtn.addEventListener('click', () => window.Modals.painWords(render));
             $$('[data-pq]', drawer).forEach(b => b.addEventListener('click', () => {
                 const k = b.dataset.pq;
                 S.update(s => {

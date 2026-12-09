@@ -101,6 +101,88 @@
         },
     };
 
+    /*
+     * Published descriptions for the numbers 0-10, offered beside the DVPRS. An entry
+     * logged with one is a 0-10 score that carries the words it was logged with and the
+     * id of the set they came from.
+     *
+     * Mankoski Pain Scale: written by Andrea Mankoski, a patient, to explain her pain to
+     * her doctors. Her page says "Right to copy with attribution freely granted"
+     * (valis.com/andi/painscale.html). The descriptions are copied from that page, with
+     * one missing full stop added in 7. Its second column (which painkillers work at
+     * each level) is not shown. Tested once: Douglas et al., Pain Management Nursing
+     * 2014;15(3):625-31, 200 US veterans with chronic pain, "a valid and reliable tool",
+     * and the scale 46% of them preferred.
+     */
+    const WORD_SETS = {
+        mankoski: {
+            id: 'mankoski', name: 'Mankoski Pain Scale',
+            levels: [
+                'Pain free',
+                'Very minor annoyance - occasional minor twinges.',
+                'Minor annoyance - occasional strong twinges.',
+                'Annoying enough to be distracting.',
+                'Can be ignored if you are really involved in your work, but still distracting.',
+                'Can’t be ignored for more than 30 minutes.',
+                'Can’t be ignored for any length of time, but you can still go to work and participate in social activities.',
+                'Makes it difficult to concentrate, interferes with sleep. You can still function with effort.',
+                'Physical activity severely limited. You can read and converse with effort. Nausea and dizziness set in as factors of pain.',
+                'Unable to speak. Crying out or moaning uncontrollably - near delirium.',
+                'Unconscious. Pain makes you pass out.',
+            ],
+            credit: 'Copyright © 1995, 1996, 1997 Andrea Mankoski. Right to copy with attribution freely granted.',
+            source: { label: 'Mankoski Pain Scale, by Andrea Mankoski', url: 'https://www.valis.com/andi/painscale.html' },
+            study: { label: 'Douglas et al. 2014, Pain Management Nursing', url: 'https://doi.org/10.1016/j.pmn.2013.06.003' },
+        },
+    };
+
+    /*
+     * A person's own words for the numbers of the plain 0-10. This is not another scale:
+     * the entry is still a plain 0-10 score, and carries the words it was logged with.
+     * The DVPRS wording cannot be offered as a starting point to edit, because that scale
+     * may only be used unaltered. Long enough to copy in a line from a clinic's handout.
+     */
+    const WORD_MAX = 160;
+
+    /** Eleven strings (index = the number), whatever was stored. */
+    function cleanWords(list) {
+        return Array.from({ length: 11 }, (_, n) => {
+            const v = Array.isArray(list) ? list[n] : '';
+            return typeof v === 'string' ? v.trim().slice(0, WORD_MAX) : '';
+        });
+    }
+
+    /**
+     * The words to put on the plain 0-10 buttons, or null when it is shown as bare numbers:
+     * the setting is off, or nothing has been written yet.
+     * @returns {string[]|null}
+     */
+    function ownWords(settings) {
+        if (!settings || !settings.painOwnWords) return null;
+        const words = cleanWords(settings.painWords);
+        return words.some(Boolean) ? words : null;
+    }
+
+    /**
+     * What goes on the 0-10 buttons when the DVPRS is not the scale: a published set of
+     * descriptions, the person's own, or null for bare numbers.
+     * @returns {{ words: string[], set: any }|null}
+     */
+    function scaleWords(settings) {
+        if (!settings) return null;
+        const set = WORD_SETS[settings.painWordSet];
+        if (set) return { words: set.levels, set };
+        const own = ownWords(settings);
+        return own ? { words: own, set: null } : null;
+    }
+
+    /** Which choice the settings amount to: 'dvprs' | a WORD_SETS id | 'own' | 'nrs'. */
+    function scaleChoice(settings) {
+        if (!settings || settings.painScale !== 'nrs') return 'dvprs';
+        if (WORD_SETS[settings.painWordSet]) return settings.painWordSet;
+        return settings.painOwnWords ? 'own' : 'nrs';
+    }
+
     /** The DVPRS band a score falls in: null for 0, then Mild 1-4, Moderate 5-6, Severe 7-10. */
     function dvprsBand(score) {
         if (!(score >= 1)) return null;
@@ -285,6 +367,7 @@
         REGIONS, REGION_BY_ID, SCALES, DVPRS_SUPPLEMENTAL, DVPRS_SUPPLEMENTAL_LEAD,
         KINDS, CONTEXTS, COPING,
         areaKey, areaLabel, dvprsBand, suggestAreas, painChange, checkinDoneOn,
+        cleanWords, ownWords, scaleChoice, scaleWords, WORD_SETS, WORD_MAX,
         isPainMed, followUps, helpSummary, MIN_PAIRS, dismissedFollowUps, dismissFollowUp,
     };
 })();

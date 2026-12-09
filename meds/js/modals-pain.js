@@ -12,8 +12,15 @@
     const chip = (attr, id, label, on) =>
         `<button type="button" class="chip ${on ? 'active' : ''}" data-${attr}="${escapeHtml(id)}">${escapeHtml(label)}</button>`;
 
-    /** 0-10 buttons. DVPRS buttons carry the scale's own words and band; NRS shows the anchors. */
-    function scoreButtonsHtml(scale, current) {
+    /**
+     * 0-10 buttons. DVPRS buttons carry the scale's own words and band. The plain scale
+     * shows its two anchors, or the person's own words when they have written some: those
+     * get the same one-per-row layout, without the DVPRS colours, which belong to that scale.
+     * @param {string} scale
+     * @param {number|null} current
+     * @param {string[]|null} [own]
+     */
+    function scoreButtonsHtml(scale, current, own) {
         if (scale === 'dvprs') {
             const S = P.SCALES.dvprs;
             return `<div class="pain-levels dvprs" id="pnScore">${S.levels.map((words, n) => {
@@ -22,15 +29,27 @@
                     <span class="pl-num">${n}</span><span class="pl-words">${escapeHtml(words)}</span></button>`;
             }).join('')}</div>`;
         }
+        if (own) {
+            return `<div class="pain-levels own" id="pnScore">${own.map((words, n) =>
+                `<button type="button" class="pain-level ${current === n ? 'active' : ''}" data-score="${n}">
+                    <span class="pl-num">${n}</span><span class="pl-words">${escapeHtml(words)}</span></button>`).join('')}</div>`;
+        }
         const S = P.SCALES.nrs;
         return `<div class="pain-levels nrs" id="pnScore">${Array.from({ length: 11 }, (_, n) =>
             `<button type="button" class="pain-level ${current === n ? 'active' : ''}" data-score="${n}"><span class="pl-num">${n}</span></button>`).join('')}</div>
             <div class="pain-anchors"><span>0 · ${escapeHtml(S.anchors[0])}</span><span>10 · ${escapeHtml(S.anchors[10])}</span></div>`;
     }
 
-    function sourceLine(scale) {
-        const src = P.SCALES[scale].source;
-        return `<div class="dim-sm pain-src">Scale: <a href="${escapeHtml(src.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(src.label)}</a></div>`;
+    /**
+     * @param {string} scale
+     * @param {string[]|null} [own]
+     * @param {any} [wordSet] the published set the descriptions come from, if not the person's own
+     */
+    function sourceLine(scale, own, wordSet) {
+        const link = src => `<a href="${escapeHtml(src.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(src.label)}</a>`;
+        // a published set is credited the way its author asks
+        if (wordSet) return `<div class="dim-sm pain-src">Scale: ${link(wordSet.source)}. ${escapeHtml(wordSet.credit)}</div>`;
+        return `<div class="dim-sm pain-src">Scale: ${link(P.SCALES[scale].source)}${own ? '. The descriptions are your own.' : ''}</div>`;
     }
 
     /**
@@ -44,6 +63,14 @@
         const set = S.state.settings;
         const before = rerate && rerate.before;
         const scale = (initial && initial.scale) || (before && before.scale) || set.painScale || 'nrs';
+        // Descriptions on the plain scale's buttons: a published set, or the person's own
+        // when they have written some.
+        const described = scale === 'nrs' ? P.scaleWords(set) : null;
+        const own = described ? described.words : null;
+        const wordSet = described ? described.set : null;
+        // Still on the plain scale only because it used to be the default (see Store.normalize):
+        // offered the described one here, once, on a new entry. Never switched silently.
+        const offerDescribed = !initial && !rerate && scale === 'nrs' && !set.painScaleChosen;
         let score = initial && initial.score != null ? Number(initial.score) : null;
         let areas = (initial && Array.isArray(initial.areas)) ? initial.areas.slice()
             : (before && Array.isArray(before.areas)) ? before.areas.slice() : [];
@@ -78,6 +105,13 @@
             title: initial ? 'Edit pain' : before ? 'How is the pain now?' : 'Log pain',
             sub: before ? `Before ${rerate.med.name}: ${before.score}/10` : undefined,
             bodyHtml: `
+                ${offerDescribed ? `<div class="pain-offer" id="pnOffer">
+                    <span>There is also a scale with a description for every number, so a 6 means the same thing each time. Settings has one more described scale, and room for your own descriptions.</span>
+                    <span class="btn-cluster">
+                        <button type="button" class="btn small primary" data-offer="use">Use descriptions</button>
+                        <button type="button" class="btn small ghost" data-offer="keep">Keep plain 0-10</button>
+                    </span>
+                </div>` : ''}
                 <div class="field"><label>Where</label>
                     <div class="chip-grp" id="pnAreas">${areasHtml()}</div>
                     <div class="pain-pick">
@@ -89,8 +123,8 @@
                 </div>
                 <div class="field"><label>How bad</label>
                     ${scale === 'dvprs' ? `<img class="dvprs-card" src="${P.SCALES.dvprs.card}" alt="The Defense and Veterans Pain Rating Scale card: 0 no pain to 10 as bad as it could be, with mild 1-4, moderate 5-6 and severe 7-10 bands">` : ''}
-                    ${scoreButtonsHtml(scale, score)}
-                    ${sourceLine(scale)}
+                    ${scoreButtonsHtml(scale, score, own)}
+                    ${sourceLine(scale, own, wordSet)}
                 </div>
                 ${quickHtml}
                 <details class="pain-more" ${initial && moreFields.some(k => (k === 'kind' && kind) || (k === 'context' && context.length) || (k === 'coping' && coping) || (k === 'note' && initial.note)) ? 'open' : ''}>
@@ -132,6 +166,17 @@
                     if (rm) { areas.splice(Number(rm.dataset.rmArea), 1); redrawAreas(); return; }
                     const ad = e.target.closest('[data-add-area]');
                     if (ad) { try { areas.push(JSON.parse(ad.dataset.addArea)); } catch (err) { /* ignore */ } redrawAreas(); }
+                });
+                const offer = $('#pnOffer');
+                if (offer) offer.addEventListener('click', e => {
+                    const b = e.target.closest('[data-offer]');
+                    if (!b) return;
+                    const use = b.dataset.offer === 'use';
+                    Store().update(s => {
+                        s.settings.painScaleChosen = true;
+                        if (use) s.settings.painScale = 'dvprs';
+                    });
+                    if (use) { close(); logPain(); } else offer.remove();
                 });
                 $('#pnScore').addEventListener('click', e => {
                     const b = e.target.closest('[data-score]');
@@ -175,6 +220,11 @@
                         ...(context.length ? { context } : {}),
                         ...(coping ? { coping } : {}),
                         ...(note ? { note } : {}),
+                        // The words this number carried when it was logged: they can be
+                        // rewritten later, and the entry should keep what it meant then.
+                        ...(own ? (own[score] ? { words: own[score], ...(wordSet ? { wordsFrom: wordSet.id } : {}) } : {})
+                            : (initial && initial.words && Number(initial.score) === score
+                                ? { words: initial.words, ...(initial.wordsFrom ? { wordsFrom: initial.wordsFrom } : {}) } : {})),
                     });
                     toast(initial ? 'Pain updated' : 'Pain logged');
                     close();
@@ -223,5 +273,38 @@
         });
     }
 
-    Object.assign(window.Modals = window.Modals || {}, { logPain, painCheckin });
+    /**
+     * Write or change your own description for each number of the plain 0-10.
+     * @param {() => void} [onDone] called after a save
+     */
+    function painWords(onDone) {
+        const words = P.cleanWords(Store().state.settings.painWords);
+        const hint = n => n === 0 ? P.SCALES.nrs.anchors[0] : n === 10 ? P.SCALES.nrs.anchors[10] : `What a ${n} is like for you`;
+        openModal({
+            title: 'My pain descriptions',
+            sub: 'Your own words for each number',
+            bodyHtml: `
+                <p class="dim-sm">Say what each number means for you, for example what you can still do at that level.
+                    A number left empty shows without words. Entries already logged keep the words they had.</p>
+                <div class="pain-words">${words.map((w, n) => `
+                    <label class="pw-row"><span class="pl-num">${n}</span>
+                        <input type="text" maxlength="${P.WORD_MAX}" data-pw="${n}" value="${escapeHtml(w)}" placeholder="${escapeHtml(hint(n))}"></label>`).join('')}
+                </div>`,
+            footHtml: `
+                <button class="btn" data-act="cancel">Cancel</button>
+                <button class="btn primary" data-act="save">Save</button>`,
+            onMount(modal, close) {
+                modal.querySelector('[data-act="cancel"]').addEventListener('click', close);
+                modal.querySelector('[data-act="save"]').addEventListener('click', () => {
+                    const next = P.cleanWords(Array.from(modal.querySelectorAll('[data-pw]')).map(i => /** @type {HTMLInputElement} */ (i).value));
+                    Store().update(s => { s.settings.painWords = next; });
+                    toast(next.some(Boolean) ? 'Descriptions saved' : 'No descriptions: the buttons show numbers only');
+                    close();
+                    if (onDone) onDone();
+                });
+            },
+        });
+    }
+
+    Object.assign(window.Modals = window.Modals || {}, { logPain, painCheckin, painWords });
 })();
