@@ -44,6 +44,10 @@
                     <div class="field nomb"><label>Note (optional)</label><input id="penNote" placeholder="e.g. pharmacy / batch / refill #2"></div>
                 </div>
                 <div class="field">
+                    <label for="penLeft">Already opened? How many ${med.type === 'pill' ? 'tablets' : 'doses'} are left in it (optional)</label>
+                    <input type="number" min="0" step="1" id="penLeft" placeholder="leave empty if it is full">
+                </div>
+                <div class="field">
                     <button class="link no-ml" id="advToggle">↓ adjust package size (rare)</button>
                     <div class="field-row" id="advRow" style="display:none;margin-top:10px">
                         <div class="field nomb"><label>${(() => { const w = D.containerPlural(med, 2); return w.charAt(0).toUpperCase() + w.slice(1); })()} in this package</label><input type="number" min="1" id="containerCount" value="${pkgContainers}"></div>
@@ -56,10 +60,17 @@
                 <button class="btn primary" data-act="save">${Icons.plus} Add to supply</button>`,
             onMount(modal, close) {
                 const summary = modal.querySelector('#penSummary');
+                // an opened one: what is already gone from it (the first container only)
+                const openedUse = cap => {
+                    const left = parseInt(/** @type {HTMLInputElement} */ (modal.querySelector('#penLeft')).value);
+                    return Number.isFinite(left) && left >= 0 && left < cap ? cap - left : 0;
+                };
+                modal.querySelector('#penLeft').addEventListener('input', () => refresh());
                 const refresh = () => {
                     const count = parseInt(modal.querySelector('#containerCount').value) || 1;
                     const cap = parseInt(modal.querySelector('#containerCap').value) || 1;
-                    summary.innerHTML = `Adding <strong>${count}</strong> ${D.containerPlural(med, count)} of <strong>${dose}${escapeHtml(med.unit)}</strong> = <strong>${count * cap}</strong> ${med.type === 'pill' ? 'tablet' : 'dose'}${count * cap === 1 ? '' : 's'} to supply.`;
+                    const total = count * cap - openedUse(cap);
+                    summary.innerHTML = `Adding <strong>${count}</strong> ${D.containerPlural(med, count)} of <strong>${dose}${escapeHtml(med.unit)}</strong> = <strong>${total}</strong> ${med.type === 'pill' ? 'tablet' : 'dose'}${total === 1 ? '' : 's'} to supply.`;
                 };
                 refresh();
                 modal.querySelector('#penDoseChips').addEventListener('click', e => {
@@ -83,16 +94,20 @@
                     const cap = parseInt(modal.querySelector('#containerCap').value) || 1;
                     const note = modal.querySelector('#penNote').value.trim();
                     const acquired = modal.querySelector('#penAcquired').value || null;
+                    const gone = openedUse(cap);
                     Store().update(s => {
                         for (let i = 0; i < count; i++) {
                             s.pens.push({
-                                id: uid('container'), medId: med.id, dose, capacity: cap, used: 0,
-                                openedDate: null, exhaustedDate: null, note,
+                                id: uid('container'), medId: med.id, dose, capacity: cap, used: i === 0 ? gone : 0,
+                                // the same correction the edit-supply form stores
+                                ...(i === 0 && gone ? { usedOffset: gone, openedDate: acquired } : { openedDate: null }),
+                                exhaustedDate: null, note,
                                 acquiredDate: acquired,
                             });
                         }
                     });
-                    toast(`${count * cap} dose${count * cap === 1 ? '' : 's'} added to supply`);
+                    const added = count * cap - gone;
+                    toast(`${added} ${med.type === 'pill' ? 'tablet' : 'dose'}${added === 1 ? '' : 's'} added to supply`);
                     close();
                 });
             },
@@ -611,7 +626,10 @@
                     if (bar) {
                         bar.innerHTML = drawn.length > 1
                             ? drawn.map(cat => `<button type="button" class="chip sm" data-jump="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`).join('') : '';
-                        bar.style.display = drawn.length > 1 ? '' : 'none';
+                        // The Jump menu does the same job, so the row is off unless switched on
+                        // in Settings (kept, not removed: some prefer one tap over a menu).
+                        const rowOn = Store().state.settings.presetChipRow === true;
+                        bar.style.display = rowOn && drawn.length > 1 ? '' : 'none';
                     }
                     // details of the selected preset, with a route to tweak them
                     const det = modal.querySelector('#presetDetails');

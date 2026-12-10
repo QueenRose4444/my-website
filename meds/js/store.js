@@ -23,7 +23,7 @@
     const DEVICE_KEY = `${APP_NAME}_${ENVIRONMENT}_device`;
     const DEVICE_KEYS = ['theme', 'accent', 'textScale', 'dashAll', 'chartOrder',
         'showMedLevel', 'showWeight', 'showCalendar', 'showStats',
-        'medRange', 'medProjection', 'medLevelScope', 'medSubstances', 'medYDensity', 'medYFit', 'medShowDots', 'medChartHeight', 'weightRange', 'historyPageSize',
+        'medRange', 'medProjection', 'medLevelScope', 'medSubstances', 'medYDensity', 'medYFit', 'medShowDots', 'medShowExpected', 'medChartHeight', 'weightRange', 'historyPageSize',
         'pushEnabled']; // push subscriptions are per-browser, so the toggle is too
 
     // Settings the sync fingerprint ignores. Two lists, deliberately:
@@ -158,6 +158,9 @@
         medYDensity: 'auto',
         medYFit: false,     // float the y-axis floor near the lowest level instead of 0
         medShowDots: true,  // dose markers along the bottom of the med chart
+        // the doses the schedule says are coming, drawn dashed past now. Off: the line
+        // past now is only how the doses already taken wear off
+        medShowExpected: false,
         medChartHeight: 'm',
         weightRange: 'm',
         historyPageSize: 20,  // rows per page on the History tables
@@ -194,7 +197,7 @@
     const PROVENANCE_FIELDS = [
         'halfLife', 'timeToPeak', 'doses', 'frequency', 'unit',
         'penCapacity', 'pensPerPackage', 'missedDose', 'titration',
-        'splitDose', 'clicksPerDose', 'ingredients',
+        'splitDose', 'clicksPerDose', 'ingredients', 'release', 'bioavailability',
     ];
 
     /** Provenance of one field. Unrecorded means the user owns it. */
@@ -286,11 +289,52 @@
         };
     }
 
+    // ---------- records normalize() cannot read ----------
+    // A dose with no time, a weight that is not a number, a pain score on a scale
+    // this build does not know (a newer one may), a skip with no med: none of them can
+    // be shown, so they are kept out of `state`. But they must not simply be dropped.
+    // The sync diffs this device's state against the last synced copy, and an entry
+    // missing from it is sent as a DELETION (the copy written by an older build, or
+    // a merge of another device's changes, can still hold it); a whole-state save
+    // would replace the account copy without it. Either way someone's record, readable
+    // by the build that wrote it, would be deleted everywhere by a build that could
+    // not read it.
+    //
+    // So an unreadable record that has an id is HELD: kept as it arrived, out of
+    // `state`, and put back into its collection for everything that leaves this
+    // device (the saved copy and the sync). A record with no id cannot be named by a
+    // deletion and is still dropped.
+    const HELD_COLLECTIONS = ['shots', 'weights', 'pains', 'skips'];
+    /** @type {WeakMap<object, Object<string, object[]>>} a normalized state -> what it held back */
+    const HELD = new WeakMap();
+    const noneHeld = () => ({ shots: [], weights: [], pains: [], skips: [] });
+
+    /**
+     * `state` with its held records back in their collections (a new top-level object
+     * and new arrays for those collections; everything else is shared). A held record
+     * whose id is already in the collection is not added twice.
+     * @param {any} state
+     * @param {Object<string, object[]>} [held]
+     */
+    function withHeld(state, held) {
+        if (!state || !held) return state;
+        const out = Object.assign({}, state);
+        for (const name of HELD_COLLECTIONS) {
+            const extra = held[name] || [];
+            if (!extra.length) continue;
+            const ids = new Set((state[name] || []).map(x => x && x.id));
+            out[name] = (state[name] || []).concat(extra.filter(x => !ids.has(x.id)));
+        }
+        return out;
+    }
+
     // ------------------------------------------------
     // Store
     // ------------------------------------------------
     const Store = {
         state: emptyState(),
+        /** Records the current state could not read, kept for sync (see HELD above). */
+        held: /** @type {Object<string, object[]>} */ (noneHeld()),
         auth: null,           // AuthManagerWip, set in init
         sync: null,           // SyncWip.SyncClient, set in init
         listeners: [],
@@ -316,15 +360,18 @@
             this.sync = new SyncWip.SyncClient({
                 auth: this.auth,
                 appName: APP_NAME,
-                getState: () => self.state,
-                setState: (s) => { self.state = s; self.saveLocal(); self.emit('change'); },
-                normalize: (raw) => self.normalize(raw),
+                // The sync sees the state WITH its held records, so a record this build
+                // cannot read is never sent as a deletion; what it hands back is
+                // normalized again, which holds them back from `state` once more.
+                getState: () => self.syncState(),
+                setState: (s) => { self.adopt(self.normalize(s)); self.saveLocal(); self.emit('change'); },
+                normalize: (raw) => { const n = self.normalize(raw); return withHeld(n, HELD.get(n)); },
                 // empty blob from the backend looks like {shotHistory:[],weightHistory:[],settings:{}}
                 accept: (raw) => !!raw && raw.version === 2,
                 canonical: (s) => self.canonical(s),
                 hasData: (s) => !!(s && ((s.shots || []).length || (s.weights || []).length || (s.meds || []).length || (s.pains || []).length)),
                 // union both sides, dedupe by content key — mergeIn mutates state
-                merge: (theirs) => { self.mergeIn(theirs); return self.state; },
+                merge: (theirs) => { self.mergeIn(theirs); return self.syncState(); },
                 // ...so the conflict dialog's preview merges into its own copy instead.
                 previewMerge: (theirs, mine) => { self.mergeIn(theirs, mine); return mine; },
                 // What the conflict dialog calls things: "Vyvanse 30 mg · 20/09/2026
@@ -418,16 +465,29 @@
                 const raw = localStorage.getItem(STORAGE_KEY);
                 if (raw) {
                     const parsed = JSON.parse(raw);
-                    this.state = this.normalize(parsed);
+                    this.adopt(this.normalize(parsed));
                     return;
                 }
             } catch (e) { console.error('Failed to load local state', e); }
-            this.state = this.normalize(emptyState());
+            this.adopt(this.normalize(emptyState()));
         },
+
+        /**
+         * Make a normalized state the current one, with the records it held back.
+         * @param {any} state  a normalize() result
+         */
+        adopt(state) {
+            this.state = state;
+            this.held = HELD.get(state) || noneHeld();
+        },
+
+        /** The current state with its held records put back: what leaves this device. */
+        syncState() { return withHeld(this.state, this.held); },
 
         saveLocal() {
             try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+                // the held records too, or the next load would not have them to keep
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(this.syncState()));
                 // device prefs live in their own blob so phone and PC don't
                 // fight over view state through account sync
                 const dev = { activeMedId: this.state.activeMedId, settings: {} };
@@ -455,29 +515,6 @@
             out.meds = (out.meds || []).filter(Boolean).map(upgradeMedFromPreset);
             // a null here became a ghost archived med with no id
             out.trashedMeds = (Array.isArray(out.trashedMeds) ? out.trashedMeds : []).filter(m => m && typeof m === 'object').map(upgradeMedFromPreset);
-            out.shots = (out.shots || []).filter(x => x && x.timestamp);
-            out.weights = (out.weights || []).filter(x => x && x.timestamp && !isNaN(parseFloat(x.kg)));
-            // A pain entry needs a score on a known scale; a check-in needs its kind.
-            out.pains = (Array.isArray(out.pains) ? out.pains : []).filter(x => x && x.id && x.timestamp
-                && (x.kind === 'checkin' || (Number(x.score) >= 0 && Number(x.score) <= 10
-                    && (x.scale === 'nrs' || x.scale === 'dvprs'))));
-            // A skip is only "this med, this slot": anything without both is dropped.
-            out.skips = (Array.isArray(out.skips) ? out.skips : []).filter(x => x && x.id && x.medId && x.timestamp);
-            out.pens = out.pens || [];
-
-            // The described scale became the default on 2026-11-16. A saved 'nrs' from
-            // before then was only the old default: it moves over, unless the person has
-            // entries on the plain scale (they are offered the described one in the pain
-            // form, not switched under their history) or has picked a scale since.
-            if (out.settings.painScale !== 'nrs' && out.settings.painScale !== 'dvprs') out.settings.painScale = 'dvprs';
-            if (out.settings.painScale === 'nrs' && !out.settings.painScaleChosen
-                && !out.pains.some(x => x.scale === 'nrs')) out.settings.painScale = 'dvprs';
-            out.settings.painWords = window.Pain ? window.Pain.cleanWords(out.settings.painWords)
-                : (Array.isArray(out.settings.painWords) ? out.settings.painWords : []);
-            if (window.Pain ? !window.Pain.WORD_SETS[out.settings.painWordSet] : typeof out.settings.painWordSet !== 'string') out.settings.painWordSet = '';
-            // Period names are typed by the person and drawn into the page; only clean
-            // ones get through (a bad entry is dropped, a missing list is the defaults).
-            out.settings.periods = D.cleanPeriods(out.settings.periods);
 
             // TYPES, checked once here, because every renderer trusts them. Whatever
             // arrives from storage, a sync or an imported file passes through this, and a
@@ -498,25 +535,76 @@
                 return true;
             };
             const http = (u) => typeof u === 'string' && /^https?:\/\//i.test(u.trim());
-            out.shots = out.shots.map(x => Object.assign({}, x)).filter(x => {
-                if (!when(x)) return false;
-                // A bad dose is neutralised, never dropped: dropping a record here would
-                // make the next sync send its deletion, and delete a real dose upstream.
-                x.dose = num(x.dose);
-                if (x.location != null && typeof x.location !== 'string') x.location = String(x.location);
-                return true;
-            });
-            out.weights = out.weights.map(x => Object.assign({}, x)).filter(x => when(x) && (x.kg = num(x.kg)) !== null);
+            // One record cleaned, or null when it cannot be read (then it is held, see
+            // HELD_COLLECTIONS, or dropped when it has no id).
+            /** @type {Object<string, (x:any) => any>} */
+            const cleanRecord = {
+                shots: (x) => {
+                    if (!x || !x.timestamp) return null;
+                    x = Object.assign({}, x);
+                    if (!when(x)) return null;
+                    // A bad dose is neutralised, not held: the dose still happened.
+                    x.dose = num(x.dose);
+                    if (x.location != null && typeof x.location !== 'string') x.location = String(x.location);
+                    return x;
+                },
+                weights: (x) => {
+                    if (!x || !x.timestamp || isNaN(parseFloat(x.kg))) return null;
+                    x = Object.assign({}, x);
+                    if (!when(x)) return null;
+                    x.kg = num(x.kg);
+                    return x.kg !== null ? x : null;
+                },
+                // A pain entry needs a score on a known scale; a check-in needs its kind.
+                pains: (x) => {
+                    if (!(x && x.id && x.timestamp && (x.kind === 'checkin' || (Number(x.score) >= 0 && Number(x.score) <= 10
+                        && (x.scale === 'nrs' || x.scale === 'dvprs'))))) return null;
+                    x = Object.assign({}, x);
+                    return when(x) ? x : null;
+                },
+                // A skip is only "this med, this slot": it needs both.
+                skips: (x) => {
+                    if (!(x && x.id && x.medId && x.timestamp)) return null;
+                    x = Object.assign({}, x);
+                    if (!when(x)) return null;
+                    x.id = String(x.id); x.medId = String(x.medId);
+                    x.dose = num(x.dose);
+                    return x;
+                },
+            };
+            const held = noneHeld();
+            for (const name of HELD_COLLECTIONS) {
+                const list = Array.isArray(out[name]) ? out[name] : [];
+                const heldIds = new Set();
+                out[name] = [];
+                for (const raw of list) {
+                    const c = cleanRecord[name](raw);
+                    if (c) out[name].push(c);
+                    else if (raw && typeof raw === 'object' && raw.id != null && raw.id !== '' && !heldIds.has(raw.id)) {
+                        heldIds.add(raw.id);
+                        held[name].push(raw);
+                    }
+                }
+            }
+            out.pens = out.pens || [];
+
+            // The described scale became the default on 2026-11-16. A saved 'nrs' from
+            // before then was only the old default: it moves over, unless the person has
+            // entries on the plain scale (they are offered the described one in the pain
+            // form, not switched under their history) or has picked a scale since.
+            if (out.settings.painScale !== 'nrs' && out.settings.painScale !== 'dvprs') out.settings.painScale = 'dvprs';
+            if (out.settings.painScale === 'nrs' && !out.settings.painScaleChosen
+                && !out.pains.some(x => x.scale === 'nrs')) out.settings.painScale = 'dvprs';
+            out.settings.painWords = window.Pain ? window.Pain.cleanWords(out.settings.painWords)
+                : (Array.isArray(out.settings.painWords) ? out.settings.painWords : []);
+            if (window.Pain ? !window.Pain.WORD_SETS[out.settings.painWordSet] : typeof out.settings.painWordSet !== 'string') out.settings.painWordSet = '';
+            // Period names are typed by the person and drawn into the page; only clean
+            // ones get through (a bad entry is dropped, a missing list is the defaults).
+            out.settings.periods = D.cleanPeriods(out.settings.periods);
+
             out.pens = (Array.isArray(out.pens) ? out.pens : []).filter(p => p && p.id).map(p => Object.assign({}, p, {
                 dose: num(p.dose), capacity: num(p.capacity) || 0, used: num(p.used) || 0,
             }));
-            out.pains = out.pains.map(x => Object.assign({}, x)).filter(x => when(x));
-            out.skips = out.skips.map(x => Object.assign({}, x)).filter(x => {
-                if (!when(x)) return false;
-                x.id = String(x.id); x.medId = String(x.medId);
-                x.dose = num(x.dose);
-                return true;
-            });
             const cleanMed = (m) => {
                 const c = Object.assign({}, m);
                 c.name = String(c.name == null ? '' : c.name);
@@ -585,6 +673,7 @@
             const sel = out.activeMedId && out.meds.find(m => m.id === out.activeMedId);
             const openNow = this.state && this.state.activeMedId === out.activeMedId;
             if (sel && sel.stoppedAt && !openNow && out.meds.some(m => !m.stoppedAt)) out.activeMedId = null;
+            HELD.set(out, held);
             return out;
         },
 
@@ -1626,7 +1715,7 @@
                     weekStart: s.settings.weekStart,
                     shotLocations: s.settings.shotLocations,
                     shotLocationTrackingEnabled: s.settings.shotLocationTrackingEnabled,
-                    _v2: s, // full fidelity round-trip
+                    _v2: this.syncState(), // full fidelity round-trip, held records included
                 },
             };
             return new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
@@ -1700,9 +1789,19 @@
 
             if (replacing) {
                 incoming.settings.onboardedAt = incoming.settings.onboardedAt || Date.now();
-                this.state = incoming;
+                this.adopt(incoming);
             } else {
                 this.mergeIn(incoming);
+                // The backup's records this build cannot read come along too, held as
+                // they are, unless that id is already here.
+                const inHeld = HELD.get(incoming);
+                if (inHeld) {
+                    for (const name of HELD_COLLECTIONS) {
+                        const have = new Set((this.state[name] || []).concat(this.held[name] || []).map(x => x && x.id));
+                        const add = (inHeld[name] || []).filter(x => x && !have.has(x.id));
+                        if (add.length) this.held[name] = (this.held[name] || []).concat(add);
+                    }
+                }
             }
             this.saveLocal();
             this.emit('change');
@@ -1721,7 +1820,7 @@
             // with no way for that device to know why.
             const specs = SyncWip.normaliseCollections(SYNC_COLLECTIONS);
             const gone = SyncWip.diffSummary(this.state, emptyState(), specs).totals.removed;
-            this.state = emptyState();
+            this.adopt(emptyState());
             this.saveLocal();
             this.emit('change');
             return this.replaceAllOnServer({ source: 'reset', removed: gone, kept: 0 });
@@ -1731,7 +1830,7 @@
         // set of edits. Falls back to a plain flush on a page with no sync client.
         async replaceAllOnServer(meta) {
             if (!this.sync) return false;
-            return this.sync.replaceAll(this.state, meta);
+            return this.sync.replaceAll(this.syncState(), meta);
         },
     };
 

@@ -659,6 +659,22 @@
         return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
     };
     const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+    /**
+     * `n` days later on the calendar, `n` may be fractional: the whole days are
+     * calendar days (the same clock time, even across a daylight-saving change,
+     * where a day is 23 or 25 hours) and the fraction is added as hours after them.
+     * Adding n x 86 400 000 ms instead moved the clock an hour at a change, so an
+     * every-2-days dose at 00:30 came out one day later, or three.
+     * @param {Date|number} d
+     * @param {number} n
+     * @returns {Date}
+     */
+    const addDaysCal = (d, n) => {
+        const whole = Math.trunc(n);
+        const x = new Date(d);
+        x.setDate(x.getDate() + whole);
+        return new Date(x.getTime() + (n - whole) * 86400000);
+    };
     const daysBetween = (a, b) => Math.round((+new Date(b) - +new Date(a)) / 86400000);
 
     // settings-aware formatting (settings passed in by the store)
@@ -782,29 +798,6 @@
         return { ...band, bmi, pct };
     }
 
-    // height
-    const cmToFtIn = cm => {
-        const totalIn = cm * 0.393701;
-        return { ft: Math.floor(totalIn / 12), inch: totalIn % 12 };
-    };
-    const ftInToCm = (ft, inch) => ((parseFloat(ft) || 0) * 12 + (parseFloat(inch) || 0)) / 0.393701;
-
-    // ------------------------------------------------
-    // Pharmacokinetics
-    // level contribution of one entry at time t:
-    //   ramp linearly to full dose over timeToPeak days,
-    //   then exponential decay with the (per-dose) half-life
-    // ------------------------------------------------
-    // Whether we know enough about this med to model it at all. A med with no half-life must not
-    // silently fall back to a default, which would draw a confident curve out of nothing — the worst
-    // kind of wrong in a health app, because an invented number that looks measured is worse than a blank.
-    /**
-     * Do we know enough to draw a level curve for this med at all?
-     * @param {Med} med
-     * @returns {boolean} false for a med with no half-life. Callers MUST branch on
-     *   this rather than defaulting — an invented half-life draws a confident curve
-     *   for a med nobody has data for.
-     */
     // ------------------------------------------------
     // Substances
     // A med is a PRODUCT; a product is made of SUBSTANCES; substances own the
@@ -887,7 +880,37 @@
             key: 'ingredients', label: 'What it contains',
             fmt: v => (v || []).map(i => i.substanceId + (i.salt ? ' (' + i.salt + ')' : '')).join(', ') || 'nothing',
         },
+        // How the product releases its dose and how much of it is absorbed: both
+        // shape the level curve, and both are curated facts about the product.
+        { key: 'release', label: 'How it releases', fmt: v => fmtRelease(v) },
+        {
+            key: 'bioavailability', label: 'Amount absorbed',
+            fmt: v => (Number(v) > 0 ? `${Math.round(Number(v) * 1000) / 10}%` : 'not known'),
+        },
     ];
+
+    /**
+     * A release spec in words, for the "built-in data has changed" comparison:
+     * "steadily over 84 h", "22% at once, then steadily over 6.8 h",
+     * "50% at once, 50% after 4 h".
+     * @param {any} r a product's `release`
+     * @returns {string}
+     */
+    function fmtRelease(r) {
+        if (!r || typeof r !== 'object') return 'all at once';
+        const pct = f => `${Math.round(Number(f) * 100)}%`;
+        const hrs = h => `${Math.round(Number(h) * 10) / 10} h`;
+        if (r.type === 'zero-order') {
+            const imm = Number(r.immediateFrac) || 0;
+            const after = Number(r.delayH) > 0 ? ` after ${hrs(r.delayH)}` : '';
+            const steady = `steadily over ${hrs(r.durationH)}${after}`;
+            return imm > 0 ? `${pct(imm)} at once, then ${steady}` : steady;
+        }
+        if (Array.isArray(r.fractions) && r.fractions.length) {
+            return r.fractions.map(f => `${pct(f.frac)} ${Number(f.delayH) > 0 ? 'after ' + hrs(f.delayH) : 'at once'}`).join(', ');
+        }
+        return 'all at once';
+    }
     // 🔴 DELIBERATELY ABSENT, and adding any of them back is a regression:
     //   doses           which strengths the user HAS. Almost nobody keeps all seven
     //                   Vyvanse strengths, so this fired a "built-in data has changed"
@@ -1213,16 +1236,6 @@
     }
 
     /**
-     * Does this med resolve to at least one substance we can model?
-     * Distinct from `hasPharmacokinetics`, which asks the older question
-     * "does this med carry a half-life of its own".
-     * @returns {boolean}
-     */
-    function hasSubstances(med, userSubstances) {
-        return resolveIngredients(med, userSubstances).length > 0;
-    }
-
-    /**
      * Every substance a set of meds touches, de-duplicated, with the products that
      * feed each one. This is what lets two products that feed one
      * molecule share a single curve: they arrive here as one entry with two contributors.
@@ -1315,6 +1328,22 @@
         return out;
     }
 
+    // ------------------------------------------------
+    // Pharmacokinetics
+    // level contribution of one entry at time t:
+    //   ramp linearly to full dose over timeToPeak days,
+    //   then exponential decay with the (per-dose) half-life
+    // ------------------------------------------------
+    // Whether we know enough about this med to model it at all. A med with no half-life must not
+    // silently fall back to a default, which would draw a confident curve out of nothing — the worst
+    // kind of wrong in a health app, because an invented number that looks measured is worse than a blank.
+    /**
+     * Do we know enough to draw a level curve for this med at all?
+     * @param {Med} med
+     * @returns {boolean} false for a med with no half-life. Callers MUST branch on
+     *   this rather than defaulting — an invented half-life draws a confident curve
+     *   for a med nobody has data for.
+     */
     function hasPharmacokinetics(med) {
         if (!med) return false;
         if (med.dose2halfLife && Object.keys(med.dose2halfLife).length) return true;
@@ -1368,18 +1397,13 @@
         const pk = medPkParams(med);
         if (pk && window.PK) {
             // An extended-release product has no single analytic Tmax — it is the sum
-            // of several components with different delays. Scan it instead, coarsely:
-            // this only places an extra chart sample, so a few minutes of error costs
-            // nothing and a wrong analytic answer would put the sample in the gap
-            // between the two humps.
+            // of several components with different delays — so its peak is searched
+            // for (PK.peakOf, over the whole time the dose can still be rising). An
+            // analytic single-dose answer would put the sample in the gap between two
+            // humps.
             if (pk.release) {
-                const comps = window.PK.releaseComponents(1, pk.release);
-                let best = 0, bestH = 0;
-                for (let h = 0; h <= 36; h += 0.05) {
-                    const v = window.PK.componentsLevel(comps, pk.ka, pk.ke, h);
-                    if (v > best) { best = v; bestH = h; }
-                }
-                return bestH / window.PK.HOURS_PER_DAY;
+                const p = window.PK.peakOf(window.PK.releaseComponents(1, pk.release), pk.ka, pk.ke);
+                return p ? p.tH / window.PK.HOURS_PER_DAY : 0;
             }
             const tm = window.PK.tmaxOf(pk.ka, pk.ke);
             return tm > 0 ? tm / window.PK.HOURS_PER_DAY : 0;
@@ -1421,13 +1445,6 @@
     }
 
     /**
-     * Total level from every dose of one med at a given moment.
-     * @param {Dose[]} doseLog  this med's doses only — it does NOT filter by medId
-     * @param {Med} med
-     * @param {number} atTs  ms since epoch
-     * @returns {number|null} null when the med has no known half-life.
-     */
-    /**
      * How far back a dose can still matter: 20 half-lives of the slowest step (or of
      * absorption, when that is the slower one), after any slow release has finished.
      * By then a dose is under a millionth of itself, so skipping older ones changes
@@ -1450,6 +1467,13 @@
         return ((Number(med.timeToPeak) || 0) + 20 * hl) * 86400000;
     }
 
+    /**
+     * Total level from every dose of one med at a given moment.
+     * @param {Dose[]} doseLog  this med's doses only — it does NOT filter by medId
+     * @param {Med} med
+     * @param {number} atTs  ms since epoch
+     * @returns {number|null} null when the med has no known half-life.
+     */
     function medLevelAt(doseLog, med, atTs) {
         if (!hasPharmacokinetics(med)) return null;   // null = "we don't know", distinct from 0
         const pk = medPkParams(med);
@@ -1728,7 +1752,10 @@
             for (let c = 0; c < plan[p].count; c++) {
                 const k = totalCount - 1 - idx;
                 const ts = wdays.length ? (weekdayBack[k] != null ? weekdayBack[k] : NaN)
-                    : lastDose.getTime() - k * freq * 86400000;
+                    // whole days by the calendar (a clock change moves no dose); shorter
+                    // intervals in real hours, the same rule as the next-dose prediction
+                    : freq < 0.95 ? new Date(lastDose).getTime() - k * freq * 86400000
+                    : addDaysCal(lastDose, -k * freq).getTime();
                 if (!Number.isFinite(ts) || ts < startTs) { idx--; continue; }
                 const dt = new Date(ts);
                 doseLog.push({
@@ -1961,7 +1988,9 @@
         } else if (freq >= 0.75 && freq <= 1.25) {
             nextDate = addDays(lastDt, Math.round(freq) || 1);
         } else {
-            nextDate = new Date(lastDt.getTime() + freq * 86400000);
+            // Sub-daily is hours since the last dose; a day or more is calendar days
+            // (and the hours of a fraction), so a daylight-saving change does not move it.
+            nextDate = freq < 0.95 ? new Date(lastDt.getTime() + freq * 86400000) : addDaysCal(lastDt, freq);
             if (freq < 0.95) time = hm(nextDate); // sub-daily: clock follows the interval
             else if (Math.abs(freq - Math.round(freq)) > 0.01 && !medPeriod
                 && !(med.scheduleTime && med.scheduleTime !== 'auto')) {
@@ -2279,22 +2308,6 @@
             remind: at(r, wraps && r < s ? 1 : 0),
         };
     }
-    /**
-     * The period a moment falls in, or null.
-     * @param {number|Date} ts
-     * @returns {Period|null}
-     */
-    function periodAt(ts, settings) {
-        const t = new Date(ts).getTime();
-        for (const p of periodsOf(settings)) {
-            for (const back of [0, -1]) {   // yesterday's range may run past midnight
-                const day = new Date(t); day.setDate(day.getDate() + back);
-                const sp = periodSpan(p, day);
-                if (t >= sp.start && t < sp.end) return p;
-            }
-        }
-        return null;
-    }
 
     /**
      * A med's set-weekday schedule, cleaned: `[{day, period?, time?}]`,
@@ -2503,6 +2516,54 @@
     }
 
     /**
+     * A med's doses with its SKIPPED slots added as placeholders, for scheduling
+     * only: "when is the next dose" and "which slots were missed" must treat a
+     * skipped slot as answered, or the app keeps asking about a dose the person
+     * decided not to take. Nothing that measures what was actually taken (levels,
+     * supply, history, charts) may be given this list.
+     *
+     * A placeholder copies the dose and injection site of the real dose before it,
+     * so the next amount and the site rotation carry on from the last REAL dose. It
+     * is flagged `estimated` so schedule detection ignores it.
+     *
+     * @param {Dose[]} medDoses   this med's real doses (any order)
+     * @param {Skip[]} skips      every skip, any med
+     * @param {string} medId
+     * @returns {Dose[]} newest first; the same array when there is nothing to add
+     */
+    function withSkips(medDoses, skips, medId) {
+        const real = medDoses || [];
+        if (!real.length || !skips || !skips.length) return real;
+        const mine = skips.filter(k => k && k.medId === medId && Number(k.timestamp) > 0);
+        if (!mine.length) return real;
+        const asc = real.slice().sort((a, b) => a.timestamp - b.timestamp);
+        const out = real.slice();
+        // The real dose at or before a moment: the last one in `asc` with
+        // timestamp <= ts, found by binary search (a scan per skip was
+        // skips x doses, and this runs several times per med per render).
+        const lastAtOrBefore = ts => {
+            let lo = 0, hi = asc.length;           // first index with timestamp > ts
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (asc[mid].timestamp <= ts) lo = mid + 1; else hi = mid;
+            }
+            return lo > 0 ? asc[lo - 1] : null;
+        };
+        for (const k of mine) {
+            const ts = Number(k.timestamp);
+            const prev = lastAtOrBefore(ts);
+            if (!prev) continue; // before the first real dose there is no schedule yet
+            const dt = new Date(ts);
+            out.push({
+                id: 'skip:' + k.id, medId, timestamp: ts, date: ymd(dt), time: hm(dt),
+                dose: prev.dose, location: prev.location || null, penId: null,
+                skipped: true, estimated: true,
+            });
+        }
+        return out.sort((a, b) => b.timestamp - a.timestamp);
+    }
+
+    /**
      * Scheduled slots in the recent past with no dose logged against them.
      *
      * **De-duplicates by (day, slot), not by day.** That distinction is the entire
@@ -2526,44 +2587,6 @@
      * @returns {Array<{date:string, time:string, anchor:string|null, dose:number|null, ts:number}>}
      *   oldest first. Empty for PRN, stopped, slotless or dose-less meds.
      */
-    /**
-     * A med's doses with its SKIPPED slots added as placeholders, for scheduling
-     * only: "when is the next dose" and "which slots were missed" must treat a
-     * skipped slot as answered, or the app keeps asking about a dose the person
-     * decided not to take. Nothing that measures what was actually taken (levels,
-     * supply, history, charts) may be given this list.
-     *
-     * A placeholder copies the dose and injection site of the real dose before it,
-     * so the next amount and the site rotation carry on from the last REAL dose. It
-     * is flagged `estimated` so schedule detection ignores it.
-     *
-     * @param {Dose[]} medDoses   this med's real doses (any order)
-     * @param {Skip[]} skips      every skip, any med
-     * @param {string} medId
-     * @returns {Dose[]} newest first; the same array when there is nothing to add
-     */
-    function withSkips(medDoses, skips, medId) {
-        const real = medDoses || [];
-        if (!real.length || !skips || !skips.length) return real;
-        const mine = skips.filter(k => k && k.medId === medId && Number(k.timestamp) > 0);
-        if (!mine.length) return real;
-        const asc = real.slice().sort((a, b) => a.timestamp - b.timestamp);
-        const out = real.slice();
-        for (const k of mine) {
-            const ts = Number(k.timestamp);
-            let prev = null;
-            for (const x of asc) { if (x.timestamp <= ts) prev = x; else break; }
-            if (!prev) continue; // before the first real dose there is no schedule yet
-            const dt = new Date(ts);
-            out.push({
-                id: 'skip:' + k.id, medId, timestamp: ts, date: ymd(dt), time: hm(dt),
-                dose: prev.dose, location: prev.location || null, penId: null,
-                skipped: true, estimated: true,
-            });
-        }
-        return out.sort((a, b) => b.timestamp - a.timestamp);
-    }
-
     function missedSlots(med, medDoses, opts) {
         opts = opts || {};
         const now = opts.now != null ? opts.now : Date.now();
@@ -2712,8 +2735,69 @@
             };
         };
         const out = [];
+        // Skipping ahead. Before the window, while nothing is logged, every expected
+        // dose is a miss and is not listed, and each next one follows from the two
+        // before it alone (the real doses only set the usual time, and they do not
+        // change). So once the walk is back in the same state a whole number of weeks
+        // later (same weekday, same clock times, same spacing), it repeats: it can be
+        // moved on by whole periods, to shortly before the window, instead of being
+        // walked a dose at a time from a dose two years old. It stops short of where a
+        // logged dose could answer one of them (its late window, or a reminder key
+        // naming an earlier day), and only skips where the clock offset does not change
+        // (a daylight-saving change can move an every-12-hours dose by an hour).
+        const DAY = 86400000;
+        const dayNo = ts => { const d = new Date(ts); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY); };
+        const msOfDay = ts => { const d = new Date(ts); return ts - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+        let answerFrom = rest.length ? rest[0].timestamp : Infinity;
+        const keyPre = `dose:${med.id}:`;
+        for (const s of rest) {
+            const key = typeof s.notifKey === 'string' && s.notifKey.startsWith(keyPre) ? s.notifKey.slice(keyPre.length) : '';
+            const m = /^(\d{4}-\d{2}-\d{2})/.exec(key);
+            const keyDay = m ? clockAt(m[1], '00:00').getTime() : NaN;
+            if (keyDay < answerFrom) answerFrom = keyDay;
+        }
+        answerFrom = Math.min(answerFrom, from);
+        // Where the clock offset changes between the start of the walk and the window
+        // (sampled daily; offsets hold for months between changes).
+        /** @type {number[]} */
+        const offsetChanges = [];
+        for (let t = list[0].timestamp - 30 * DAY, off = new Date(t).getTimezoneOffset(); t <= answerFrom; t += DAY) {
+            const o = new Date(t).getTimezoneOffset();
+            if (o !== off) { offsetChanges.push(t); off = o; }
+        }
+        /** @type {Map<string, {day:number, prevTs:number}>} state -> where the walk last had it */
+        const seen = new Map();
+        let chain = 0;                 // misses at the head of `list` since the last real dose
+        const tryJump = () => {
+            const a = list[0], b = list[1];
+            const day = dayNo(a.timestamp);
+            const key = [day % 7, msOfDay(a.timestamp), msOfDay(b.timestamp), day - dayNo(b.timestamp), a.dose].join('|');
+            const was = seen.get(key);
+            seen.set(key, { day, prevTs: b.timestamp });
+            if (!was || !(day > was.day)) return false;
+            const period = day - was.day;               // days, a whole number of weeks
+            // Stop a period and a month short of the first dose that could answer one,
+            // and of any change of clock offset after the repeat began.
+            let limit = answerFrom - (period + 30) * DAY;
+            const change = offsetChanges.find(t => t > was.prevTs - 14 * DAY);
+            if (change != null) limit = Math.min(limit, change - (period + 30) * DAY);
+            if (!(a.timestamp < limit)) return false;
+            const n = Math.floor((dayNo(limit) - day) / period);
+            if (!(n >= 1)) return false;
+            const moved = x => {
+                const d = new Date(x.timestamp); d.setDate(d.getDate() + n * period);
+                const ts = d.getTime();
+                return Object.assign({}, x, { id: `missed:${med.id}:${ts}`, timestamp: ts, date: ymd(d), time: hm(d) });
+            };
+            list.splice(0, 2, moved(a), moved(b));
+            seen.clear();
+            return true;
+        };
         let nd = predictNextDose(med, list, settings);
-        for (let step = 0; step < 1000 && nd && nd.date; step++) {
+        // A backstop only: every step moves strictly later (or the walk stops), so it
+        // ends at `now` by itself; a capped count once gave a different answer for a
+        // med last taken 300 days ago than for one taken 200 days ago.
+        for (let step = 0; step < 20000 && nd && nd.date; step++) {
             const due = new Date(nd.date).getTime();
             // a schedule that does not move on would loop for ever: stop instead
             if (!(due > list[0].timestamp)) break;
@@ -2728,6 +2812,7 @@
             if (next && answersDue(next, med, due, afterTs)) {
                 // answered (early, on time, late, or skipped): carry on from that dose
                 list.unshift(rest.shift());
+                chain = 0; seen.clear();
                 nd = predictNextDose(med, list, settings);
                 continue;
             }
@@ -2741,7 +2826,12 @@
                 });
             }
             list.unshift(miss);
+            // Only the two newest entries and the real doses are ever read, so older
+            // placeholders are dropped rather than piling up for every step to filter.
+            if (list.length > 2 && list[2].estimated) list.splice(2, 1);
             nd = after;
+            chain++;
+            if (chain >= 2 && due < from && tryJump()) nd = predictNextDose(med, list, settings);
         }
         return out;
     }
@@ -2788,7 +2878,6 @@
         return { daysLate, action, info };
     }
 
-    // human-friendly duration (value stored in days) — "3 h", "18 h", "5d", "3.5d"
     /**
      * An amount, with precision that matches its magnitude rather than a fixed
      * number of decimals.
@@ -2850,6 +2939,7 @@
         return n + ' ' + plural;
     }
 
+    // human-friendly duration (value stored in days) — "3 h", "18 h", "5d", "3.5d"
     function fmtDur(days) {
         if (days == null || isNaN(days)) return '—';
         if (days > 0 && days < 1 / 24) return `${Math.round(days * 1440)} min`;
@@ -2860,7 +2950,6 @@
         return `${Math.round(days * 10) / 10}d`;
     }
 
-    // human-friendly frequency (days between doses)
     /**
      * Is this a PRN ("as needed") med?
      *
@@ -2902,6 +2991,7 @@
         return `dose:${med.id}:${day}:${time}`;
     }
 
+    // human-friendly frequency (days between doses)
     function fmtFreq(days) {
         // null/undefined is PRN, and means something different from "unknown". Checked
         // before the NaN guard below, which would otherwise swallow it into '—'.
@@ -3007,14 +3097,9 @@
     function medPeakHours(med) {
         const PK = window.PK;
         const pk = PK ? medPkParams(med) : null;
-        if (pk && PK.releaseComponents && PK.componentsLevel && (pk.ka > 0 || pk.release)) {
-            const comps = PK.releaseComponents(1, pk.release);
-            let best = 0, bestH = null;
-            for (let h = 0.1; h <= 24; h += 0.1) {
-                const v = PK.componentsLevel(comps, pk.ka, pk.ke, h);
-                if (v > best) { best = v; bestH = h; }
-            }
-            if (bestH != null) return Math.round(bestH * 10) / 10;
+        if (pk && PK.peakOf && (pk.ka > 0 || pk.release)) {
+            const p = PK.peakOf(PK.releaseComponents(1, pk.release), pk.ka, pk.ke);
+            if (p) return Math.round(p.tH * 10) / 10;
         }
         if (typeof med.timeToPeak === 'number' && med.timeToPeak > 0) return med.timeToPeak * 24;
         return 1;
@@ -3026,11 +3111,10 @@
         ymd, hm, addDays, daysBetween,
         fmtDate, fmtDateShort, fmtTime, fmtTimeStr, dayLabel,
         kgToLbs, lbsToKg, kgToStLbs, stLbsToKg, fmtWeight, unitLabel, weightValue,
-        cmToFtIn, ftInToCm,
         bmiBand, BMI_BANDS, BMI_SOURCE,
         clicksForDose, doseConsumption,
         doseLevelAt, medLevelAt, hasPharmacokinetics,
-        resolveIngredients, ingredientBaseMg, hasSubstances, substancesAcross, medPkParams, peakOffsetDays, doseBaseMg, medEffectThreshold,
+        resolveIngredients, ingredientBaseMg, substancesAcross, medPkParams, peakOffsetDays, doseBaseMg, medEffectThreshold,
         ingredientLedger, nextSafeTime, ceilingCheck, concurrentNsaids,
         nextAllowedDose, hasDoseTiming,
         recomputeContainerState, supplyByDose, suggestContainerForDose,
@@ -3038,7 +3122,7 @@
         inferContainersFromDoses, estimateBackfillDoses, predictNextDose,
         detectSchedule, lateDoseStatus, niceStep, DAY_NAMES,
         SCHEDULE_ANCHORS, anchorLabel, slotLabel, missedSlots, missedDoses, withSkips,
-        DEFAULT_PERIODS, cleanPeriods, periodsOf, periodById, periodAt, periodSpan,
+        DEFAULT_PERIODS, cleanPeriods, periodsOf, periodById, periodSpan,
         getScheduleDays, scheduleOccurrences, fmtScheduleDays,
         fmtDur, fmtFreq, fmtAmount, fmtDoseUnit, isCountableUnit, CATEGORY_ORDER, getScheduleSlots,
         QUICK_MODES, quickMode, categoryOrderFor, applyQuickMode, presetCategories, presetGroupsFor,

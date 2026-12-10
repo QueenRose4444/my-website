@@ -522,6 +522,9 @@
         // A med with nothing logged yet has just been added: leaving here must read as a
         // choice ("add it, log later"), not as backing out of adding it.
         const fresh = !S.medDoses(med.id).length;
+        // "Same times as": something taken together with another med (vitamin D with
+        // the morning tablets) gets a dose at each time that med was logged.
+        const partners = S.state.meds.filter(m => m.id !== med.id && S.medDoses(m.id).some(x => !x.estimated));
         openModal({
             title: `Already taking ${med.name}?`,
             sub: fresh
@@ -534,7 +537,7 @@
                         ${med.doses.map(x => `<button class="chip ${currentDose === x ? 'active' : ''}" data-dose="${x}">${escapeHtml(D.fmtDoseUnit(x, med.unit))}</button>`).join('')}
                     </div>
                 </div>
-                <div class="field-row">
+                <div class="field-row stack-sm">
                     <div class="field nomb"><label>How often do you take it?</label>
                         <div class="freq-row">
                             <input type="number" min="0" step="0.5" id="bfFreqVal" value="${freqVal}">
@@ -562,8 +565,14 @@
                         <button class="chip ${mode === 'auto' ? 'active' : ''}" data-mode="auto">Standard schedule</button>
                         <button class="chip ${mode === 'manual' ? 'active' : ''}" data-mode="manual">I'll detail each dose</button>
                         <button class="chip ${mode === 'plan' ? 'active' : ''}" data-mode="plan">Daily plan (times × doses)</button>
+                        ${partners.length ? `<button class="chip ${mode === 'copy' ? 'active' : ''}" data-mode="copy">Same times as another med</button>` : ''}
                     </div>
                 </div>
+                ${partners.length ? `<div class="field" id="bfCopy" style="display:${mode === 'copy' ? '' : 'none'}">
+                    <label for="bfCopyMed">Taken with</label>
+                    <select id="bfCopyMed">${partners.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join('')}</select>
+                    <div class="dim-sm" style="margin-top:6px">One dose of ${escapeHtml(med.name)} at the time of each dose you logged of that med, from the start date (or its first dose) to the last dose date.</div>
+                </div>` : ''}
                 <div id="bfManual" style="display:${mode === 'manual' ? '' : 'none'}">
                     <label class="field-label">Time spent at each dose</label>
                     <div id="bfSteps">${stepRowsHtml()}</div>
@@ -643,7 +652,16 @@
                             opts.lastDoseDate = D.ymd(last);
                         }
                     }
-                    if (mode === 'plan') {
+                    if (mode === 'copy') {
+                        const sel = /** @type {HTMLSelectElement|null} */ (modal.querySelector('#bfCopyMed'));
+                        const partner = sel && partners.find(m => m.id === sel.value);
+                        if (partner) {
+                            opts.copyFrom = partner.id;
+                            // it follows that med's rhythm from now on, too
+                            if (!D.isPRN(partner)) opts.frequencyDays = D.freqOf(partner);
+                            delete opts.weekdays;
+                        }
+                    } else if (mode === 'plan') {
                         opts.dailySlots = collectPlanSlots();
                         // daily plans need a start — default to 4 weeks back
                         if (!opts.startDate) opts.startDate = D.ymd(D.addDays(new Date(), -28));
@@ -662,13 +680,26 @@
                     }
                     return opts;
                 };
+                // copy mode: the partner's logged times, at this med's dose
+                const estimate = opts => {
+                    if (!opts.copyFrom) return D.estimateBackfillDoses(opts);
+                    const fromTs = opts.startDate ? new Date(opts.startDate + 'T00:00').getTime() : -Infinity;
+                    const toTs = new Date(opts.lastDoseDate + 'T23:59:59').getTime();
+                    return S.medDoses(opts.copyFrom).filter(x => !x.estimated && x.timestamp >= fromTs && x.timestamp <= toTs
+                        && x.timestamp <= Date.now())
+                        .sort((a, b) => a.timestamp - b.timestamp)
+                        .map((x, i) => ({ id: `entry-est-${x.timestamp}-${i}`, medId: med.id, dose: opts.currentDose,
+                            date: x.date, time: x.time, timestamp: x.timestamp, location: null, penId: null, estimated: true }));
+                };
                 const preview = () => {
                     try {
                         const opts = buildOpts();
-                        const doseLog = D.estimateBackfillDoses(opts);
+                        const doseLog = estimate(opts);
                         const first = doseLog[0];
+                        const partner = opts.copyFrom ? partners.find(m => m.id === opts.copyFrom) : null;
                         const tail = mode === 'plan'
                             ? ` (${opts.dailySlots.length} per day: ${opts.dailySlots.map(sl => escapeHtml(`${sl.time} ${sl.dose}${med.unit}`)).join(', ')})`
+                            : partner ? `, each ${escapeHtml(D.fmtDoseUnit(currentDose, med.unit))} at the time of a ${escapeHtml(partner.name)} dose`
                             : `, ending on ${currentDose} ${escapeHtml(med.unit)}`;
                         modal.querySelector('#bfPreview').innerHTML = doseLog.length
                             ? `Will add <strong>${doseLog.length}</strong> estimated dose${doseLog.length === 1 ? '' : 's'} from <strong>${D.fmtDateShort(first.timestamp)}</strong> to <strong>${D.fmtDateShort(doseLog[doseLog.length - 1].timestamp)}</strong>${tail}.`
@@ -681,8 +712,10 @@
                     modal.querySelector('#bfManual').style.display = mode === 'manual' ? '' : 'none';
                     modal.querySelector('#bfPlan').style.display = mode === 'plan' ? '' : 'none';
                     modal.querySelector('#bfDose').closest('.field').style.display = mode === 'plan' ? 'none' : '';
-                    modal.querySelector('#bfFreqVal').closest('.field-row').style.display = mode === 'plan' ? 'none' : '';
-                    modal.querySelector('#bfDaysField').style.display = mode === 'plan' || D.isPRN(med) ? 'none' : '';
+                    modal.querySelector('#bfDaysField').style.display = mode === 'plan' || mode === 'copy' || D.isPRN(med) ? 'none' : '';
+                    modal.querySelector('#bfFreqVal').closest('.field-row').style.display = mode === 'plan' || mode === 'copy' ? 'none' : '';
+                    const cp = modal.querySelector('#bfCopy');
+                    if (cp) /** @type {HTMLElement} */ (cp).style.display = mode === 'copy' ? '' : 'none';
                 };
                 applyModeVisibility();
                 preview();
@@ -722,8 +755,10 @@
                 });
                 modal.querySelector('#bfPlan').addEventListener('input', preview);
                 modal.querySelector('#bfPlan').addEventListener('change', preview);
-                ['#bfFreqVal', '#bfFreqUnit', '#bfTime', '#bfLast', '#bfStart'].forEach(sel =>
-                    modal.querySelector(sel).addEventListener('change', preview));
+                ['#bfFreqVal', '#bfFreqUnit', '#bfTime', '#bfLast', '#bfStart', '#bfCopyMed'].forEach(sel => {
+                    const el = modal.querySelector(sel);
+                    if (el) el.addEventListener('change', preview);
+                });
                 modal.querySelector('#bfManual').addEventListener('input', preview);
 
                 modal.querySelector('[data-act="cancel"]').addEventListener('click', () => {
@@ -731,7 +766,7 @@
                     close();
                 });
                 modal.querySelector('[data-act="save"]').addEventListener('click', () => {
-                    const doseLog = D.estimateBackfillDoses(buildOpts());
+                    const doseLog = estimate(buildOpts());
                     if (!doseLog.length) { toast('Nothing to add', 'error'); return; }
                     Store().update(s => {
                         // avoid duplicating real logged doses on the same days
@@ -769,9 +804,10 @@
                                 if (Math.abs(fd - m.frequency) > 0.01) m.frequency = Math.round(fd * 100) / 100;
                                 // set weekdays become the med's schedule too; a day
                                 // already set keeps its own period or time
-                                const days = pickedBfDays();
+                                const days = mode === 'copy' ? null : pickedBfDays();
                                 const had = D.getScheduleDays(m);
-                                if (days.length === 1) {
+                                if (!days) { /* copy mode: the schedule follows the other med's rhythm */ }
+                                else if (days.length === 1) {
                                     // one day: a weekly-style med on that day (narrowing a set-days med too)
                                     m.scheduleDay = days[0];
                                     delete m.scheduleDays;

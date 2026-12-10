@@ -327,6 +327,7 @@
                     <div class="k">Last ${d.isInjection ? 'entry' : 'dose'}</div>
                     ${d.lastEntry ? `
                         <div class="v">${escapeHtml(D.fmtDoseCount(d.med, d.lastEntry.dose, d.containers))} · ${D.fmtDateShort(d.lastEntry.date)}</div>
+                        ${Number.isFinite(d.lastEntry.timestamp) ? `<div class="vsub" data-last-time>@ ${D.fmtTime(d.lastEntry.timestamp, set)} · ${escapeHtml(window.UI.whenAgo(d.lastEntry.timestamp))}</div>` : ''}
                         ${locOn && d.lastEntry.location ? `<div class="vsub">${escapeHtml(d.lastEntry.location)}</div>` : ''}`
                         : '<div class="v dim">—</div>'}
                 </div>
@@ -846,6 +847,7 @@
                         <button class="chip sm ${!hasCustomStep && density === 'coarse' ? 'active' : ''}" data-action="med-ydensity" data-val="coarse">Coarse</button>
                         <button class="chip sm ${set.medYFit ? 'active' : ''}" data-action="med-yfit" title="Start the axis just below your lowest level instead of at 0 — same breathing room below the dips as above the peaks">Fit</button>
                         <button class="chip sm ${set.medShowDots !== false ? 'active' : ''}" data-action="med-dots" title="Dots along the bottom mark each logged dose">Dots</button>
+                        <button class="chip sm ${set.medShowExpected === true ? 'active' : ''}" data-action="med-expected" aria-pressed="${set.medShowExpected === true}" title="Also draw the doses your schedule says are coming, dashed. Off: past now the line only shows how the doses already taken wear off">Expected doses</button>
                         ${scopedSingle ? `<input class="ystep-input ${hasCustomStep ? 'active' : ''}" type="number" min="0" step="0.1" inputmode="decimal"
                             placeholder="step ${escapeHtml(scopedSingle.unit)}" value="${hasCustomStep ? scopedSingle.graphStep : ''}"
                             data-ystep data-id="${escapeHtml(scopedSingle.id)}" title="Exact spacing, e.g. 2 → 0/2/4/6 ${escapeHtml(scopedSingle.unit)}">` : ''}
@@ -892,7 +894,7 @@
                             }
                             // The chart draws the doses the schedule says are coming, dashed.
                             // Say what the dashes mean, in words, wherever they can be.
-                            const predKey = projDays > 0 && modelled.some(m => !m.stoppedAt && !D.isPRN(m))
+                            const predKey = projDays > 0 && set.medShowExpected === true && modelled.some(m => !m.stoppedAt && !D.isPRN(m))
                                 ? `<span class="dim-sm ml-pred-key" title="Doses your schedule says are coming, not logged ones"><svg width="18" height="6" aria-hidden="true" style="vertical-align:middle"><line x1="0" y1="3" x2="18" y2="3" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg> expected doses</span>`
                                 : '';
                             // one med in scope: its own number, unit and half-life

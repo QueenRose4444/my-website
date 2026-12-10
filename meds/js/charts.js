@@ -334,25 +334,26 @@
             // Moved back in time by a drag or the arrows: the same window, earlier. It can
             // go back until the first dose sits just inside the left edge. "All" already
             // shows everything, so it does not move.
-            const windowMs = Math.max(1, (range + proj) * DAY_MS);
+            const fullMs = Math.max(1, (range + proj) * DAY_MS);
             const oldestDose = Math.min.apply(null, allShots.map(s => s.timestamp));
             // A new med: while the first dose is still inside the range, the window
-            // starts just before it instead of at now - range, the same length, so now
-            // sits near the left and what is coming fills the right. As the history
-            // grows the start slides back, and once it covers the range this is the
-            // usual [now - range, now + ahead]. The margin is the one the arrows stop
-            // at, so the two meet without a jump.
-            const EDGE = windowMs * 0.05;
+            // starts just before it instead of at now - range. It still ends "days ahead"
+            // past now (that setting), so a new med shows its doses and how they wear off,
+            // not weeks of empty future. As the history grows the start slides back, and
+            // once it covers the range this is the usual [now - range, now + ahead]. The
+            // margin is the one the arrows stop at, so the two meet without a jump.
+            const EDGE = fullMs * 0.05;
             const homeStart = rangeKey === 'all' ? now - range * DAY_MS
                 : Math.min(now, Math.max(now - range * DAY_MS, oldestDose - EDGE));
+            const homeEnd = Math.max(now + proj * DAY_MS, homeStart + DAY_MS);
+            const windowMs = homeEnd - homeStart;
             const panMax = rangeKey === 'all' ? 0
                 : Math.max(0, homeStart - (oldestDose - EDGE));
             pan.offset = Math.min(Math.max(0, pan.offset), panMax);
             const startTs = homeStart - pan.offset;
-            const endTs = homeStart + windowMs - pan.offset;
-            // How far past now the unmoved window reaches. For a new med (window starting at
-            // its first dose) that is more than the "days ahead" setting; the header pill reads it.
-            wrap.dataset.aheadDays = String(Math.max(0, Math.round((homeStart + windowMs - now) / DAY_MS)));
+            const endTs = homeEnd - pan.offset;
+            // How far past now the unmoved window reaches; the header pill reads it.
+            wrap.dataset.aheadDays = String(Math.max(0, Math.round((homeEnd - now) / DAY_MS)));
             const totalMs = Math.max(1, endTs - startTs);
             const sampleCount = Math.min(500, Math.max(200, Math.floor(w / 2.5)));
             const tickFont = w < 520 ? 12 : 10;
@@ -366,7 +367,7 @@
                 sr.predicted = [];
                 sr.predFrom = null;
                 let critTimes = sr.critTimes;
-                if (sr.med && sr.scheduleLog && endTs > now) {
+                if (sr.med && sr.scheduleLog && endTs > now && settings && settings.medShowExpected === true) {
                     let c = predCache.get(sr.key);
                     if (!c || c.until < endTs) {
                         c = { until: endTs, doses: predictedDoses(sr, endTs, now, settings) };

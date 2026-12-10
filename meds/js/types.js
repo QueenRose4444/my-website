@@ -253,6 +253,7 @@
  * @property {boolean} [painTrackingEnabled]
  * @property {string} [quickMode]   '' | 'glp1' | 'adhd' | 'pain' | 'hrt' | 'general': what the
  *                                  person is mainly here for (MedData.QUICK_MODES)
+ * @property {boolean} [presetChipRow] show the group chip row under Jump when adding a med (off by default)
  * @property {string[]} [presetGroups] preset groups the pickers list (MedData.presetGroupsFor);
  *                                  missing or empty = all. Hidden ones stay searchable.
  * @property {'nrs'|'dvprs'} [painScale]
@@ -275,6 +276,7 @@
  * @property {string} [accent]          DEVICE_KEY
  * @property {boolean} [dashAll]        DEVICE_KEY
  * @property {string} [medRange]        DEVICE_KEY
+ * @property {boolean} [medShowExpected] draw the expected (scheduled, not logged) doses past now, dashed; DEVICE_KEY, off by default
  * @property {string} [weightRange]     DEVICE_KEY
  * @property {boolean} [pushEnabled]    DEVICE_KEY — a push subscription belongs to a
  *                                      browser, so the toggle has to as well

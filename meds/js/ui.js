@@ -160,17 +160,172 @@
             return;
         }
         if (e.key !== 'Tab') return;
-        const dialog = /** @type {HTMLElement} */ (top.back.querySelector('.modal'));
-        const items = /** @type {HTMLElement[]} */ ([...dialog.querySelectorAll(FOCUSABLE)]).filter(el => el.offsetParent !== null);
-        if (!items.length) { e.preventDefault(); dialog.focus(); return; }
+        trapTab(e, /** @type {HTMLElement} */ (top.back.querySelector('.modal')));
+    });
+
+    /**
+     * Keep Tab inside `container`: from the last control it goes to the first, from the
+     * first with Shift it goes to the last. Call it from a keydown handler for Tab. A
+     * container that is not itself in the tab order must have tabindex="-1" so that
+     * it can take focus when it holds nothing focusable, or when focus is outside it.
+     * @param {KeyboardEvent} e
+     * @param {HTMLElement} container
+     */
+    function trapTab(e, container) {
+        const items = /** @type {HTMLElement[]} */ ([...container.querySelectorAll(FOCUSABLE)])
+            .filter(el => el.getClientRects().length > 0);
+        if (!items.length) { e.preventDefault(); container.focus(); return; }
         const first = items[0], last = items[items.length - 1];
-        const inside = dialog.contains(document.activeElement);
-        if (e.shiftKey && (document.activeElement === first || !inside || document.activeElement === dialog)) {
+        const active = document.activeElement;
+        const inside = container.contains(active);
+        if (e.shiftKey && (active === first || !inside || active === container)) {
             e.preventDefault(); last.focus();
-        } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+        } else if (!e.shiftKey && (active === last || !inside)) {
             e.preventDefault(); first.focus();
         }
+    }
+
+    /**
+     * @param {Element} el
+     * @param {boolean} withClasses  use the classes when there is no id or data-* attribute
+     * @returns {string|null}
+     */
+    function selectorOf(el, withClasses) {
+        if (el.id) return '#' + CSS.escape(el.id);
+        let sel = el.tagName.toLowerCase(), data = false;
+        for (const a of Array.from(el.attributes)) {
+            if (a.name.startsWith('data-')) { sel += `[${a.name}="${CSS.escape(a.value)}"]`; data = true; }
+        }
+        if (!data && !withClasses) return null;
+        if (!data) for (const c of Array.from(el.classList)) if (c !== 'active' && c !== 'on') sel += '.' + CSS.escape(c);
+        return sel;
+    }
+
+    /**
+     * What finds "the same control" again after `container` has been redrawn: its id, or
+     * its tag with its data-* attributes (or, with none, its classes), plus its position
+     * among the elements that match, for rows that look alike. `up` holds the same for
+     * the ancestors that have an id or data-* attributes, nearest first: where to go
+     * if the control itself is gone (the row that was just ticked off).
+     * @param {Element} el
+     * @param {Element} container
+     */
+    function focusKey(el, container) {
+        const sel = /** @type {string} */ (selectorOf(el, true));
+        const up = [];
+        for (let a = el.parentElement; a && a !== container; a = a.parentElement) {
+            const s = selectorOf(a, false);
+            if (s) up.push(s);
+        }
+        return { sel, idx: Math.max(0, Array.from(container.querySelectorAll(sel)).indexOf(el)), up };
+    }
+
+    /** @param {HTMLElement} el */
+    function focusEl(el) {
+        if (!el.hasAttribute('tabindex') && !el.matches(FOCUSABLE)) el.setAttribute('tabindex', '-1');
+        try { el.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+    }
+
+    /**
+     * Run `draw` (which rewrites `container`'s innerHTML) and, if keyboard focus was on
+     * a control inside the container, put it back on the equivalent control afterwards.
+     * Without this a redraw drops focus to <body>: a keyboard user pressing a chip is
+     * thrown back to the top of the page, and a screen reader loses its place.
+     *
+     * The control is found again by `focusKey`. If it is gone (the row that was
+     * just ticked off), focus goes to the first control in the nearest ancestor that is
+     * still there, then in the container, then to the container itself; if the container
+     * was removed, to the dialog it was in, else to the page's main area. Focus that a
+     * redraw placed elsewhere on purpose (a dialog opened) is left alone.
+     * @param {HTMLElement} container
+     * @param {() => void} draw
+     */
+    function keepFocus(container, draw) {
+        const active = document.activeElement;
+        const key = active && active !== container && container.contains(active) ? focusKey(active, container) : null;
+        const dialog = /** @type {HTMLElement|null} */ (container.closest('[role="dialog"]'));
+        draw();
+        if (!key) return;
+        // focus was placed somewhere on purpose (a dialog opened, a wizard closed): leave it
+        const now = document.activeElement;
+        if (now && now !== document.body && !container.contains(now)) return;
+        if (!container.isConnected) {
+            const main = /** @type {HTMLElement|null} */ (document.getElementById('appMain'));
+            const fallback = dialog && dialog.isConnected ? dialog : main;
+            if (fallback) focusEl(fallback);
+            return;
+        }
+        let target = null;
+        try {
+            const all = container.querySelectorAll(key.sel);
+            if (all.length) target = /** @type {HTMLElement} */ (all[Math.min(key.idx, all.length - 1)]);
+        } catch (e) { /* a selector that no longer parses: fall through */ }
+        for (let i = 0; !target && i < key.up.length; i++) {
+            let scope = null;
+            try { scope = container.querySelector(key.up[i]); } catch (e) { /* ignore */ }
+            if (scope) target = /** @type {HTMLElement|null} */ (scope.querySelector(FOCUSABLE));
+        }
+        if (!target) target = /** @type {HTMLElement|null} */ (container.querySelector(FOCUSABLE));
+        focusEl(target || container);
+    }
+
+    // ------------------------------------------------
+    // aria-pressed on toggle-style buttons
+    // ------------------------------------------------
+    // The chips, swatches and pickers that show an on state with an `active` class are
+    // toggle buttons, and a screen reader needs the state as aria-pressed. The markup is
+    // built in dozens of places and toggled in as many, so one observer keeps the two in
+    // step: it sets aria-pressed on every such button as it appears and whenever its
+    // class changes. Buttons that act rather than toggle are listed in NOT_TOGGLE.
+    const TOGGLE = 'button.chip, button.swatch-btn, button.bd-loc, button.pain-level, button.med-pill, button.preset';
+    const NOT_TOGGLE = '[data-act]:not([data-act="proj-auto"]), [data-jump], [data-add-area], [data-rm-area], .jump-btn, .med-pill.add, [aria-expanded]';
+
+    /** @param {Element} el */
+    /**
+     * The on/off switches (`div.toggle`, "on" class) as switches: a role, their state,
+     * a name from the row's label, and a tab stop. Space and Enter press them (below).
+     * @param {Element} el
+     */
+    function syncSwitch(el) {
+        if (!el.matches('.toggle')) return;
+        if (el.getAttribute('role') !== 'switch') el.setAttribute('role', 'switch');
+        if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+        const on = String(el.classList.contains('on'));
+        if (el.getAttribute('aria-checked') !== on) el.setAttribute('aria-checked', on);
+        if (!el.hasAttribute('aria-label')) {
+            const row = el.closest('.setting-row');
+            const label = row && row.querySelector('.sr-sub');
+            if (label && label.textContent.trim()) el.setAttribute('aria-label', label.textContent.trim());
+        }
+    }
+    document.addEventListener('keydown', e => {
+        const t = /** @type {HTMLElement} */ (e.target);
+        if ((e.key === ' ' || e.key === 'Enter') && t && t.matches && t.matches('.toggle[role="switch"]')) {
+            e.preventDefault();
+            t.click();
+        }
     });
+    function syncPressedOne(el) {
+        syncSwitch(el);
+        if (!el.matches(TOGGLE) || el.matches(NOT_TOGGLE)) return;
+        const on = String(el.classList.contains('active'));
+        if (el.getAttribute('aria-pressed') !== on) el.setAttribute('aria-pressed', on);
+    }
+    /** @param {Element} root */
+    function syncPressed(root) {
+        syncPressedOne(root);
+        root.querySelectorAll(TOGGLE).forEach(syncPressedOne);
+        root.querySelectorAll('.toggle').forEach(syncSwitch);
+    }
+    if (document.body) {
+        syncPressed(document.body);
+        new MutationObserver(records => {
+            for (const r of records) {
+                if (r.type === 'attributes') syncPressedOne(/** @type {Element} */ (r.target));
+                else r.addedNodes.forEach(n => { if (n.nodeType === 1) syncPressed(/** @type {Element} */ (n)); });
+            }
+        }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    }
 
     /**
      * Ask a yes/no question, optionally with a third, gentler answer.
@@ -338,5 +493,5 @@
     }
 
     window.UI = { Icons, $, $$, escapeHtml, on, openModal, confirmModal, toast,
-        todayYmd, nowHm, uid, whenAgo, liveClock, safeUrl };
+        todayYmd, nowHm, uid, whenAgo, liveClock, safeUrl, trapTab, keepFocus, syncPressed };
 })();

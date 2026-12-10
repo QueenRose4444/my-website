@@ -10,6 +10,17 @@
     const { Icons, escapeHtml, toast } = window.UI;
 
     let overlay = null;
+    // what had focus when the wizard opened, so closing it puts focus back there
+    let opener = null;
+
+    function closeOverlay() {
+        if (overlay) overlay.remove();
+        overlay = null;
+        if (opener && opener.isConnected && typeof opener.focus === 'function') {
+            try { opener.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+        }
+        opener = null;
+    }
 
     function maybeStart() {
         const S = window.Store;
@@ -20,7 +31,7 @@
     }
 
     function start(isReplay) {
-        if (overlay) overlay.remove();
+        if (overlay) { overlay.remove(); overlay = null; } else opener = /** @type {HTMLElement|null} */ (document.activeElement);
         const S = window.Store;
         const v1Local = S.detectV1Local();
 
@@ -66,7 +77,11 @@
             return list;
         };
 
-        function render() {
+        // Every choice redraws the whole step; keepFocus puts focus back on the control
+        // that was pressed (the same Continue / Back button on a step change).
+        function render() { window.UI.keepFocus(overlay, draw); }
+
+        function draw() {
             const stepList = steps();
             if (stepIndex >= stepList.length) { finish(); return; }
             const step = stepList[stepIndex];
@@ -245,7 +260,7 @@
                 <div class="onb">
                     <div class="onb-prog">${stepList.map((_, i) => `<div class="${i <= stepIndex ? 'done' : ''}"></div>`).join('')}</div>
                     <div class="onb-step">Step ${stepIndex + 1} of ${total}</div>
-                    <h1>${title}</h1>
+                    <h1 id="obTitle">${title}</h1>
                     <p>${sub}</p>
                     ${body}
                     <div class="onb-foot">
@@ -451,7 +466,7 @@
 
         function skip() {
             window.Store.update(s => { s.settings.onboardedAt = Date.now(); });
-            overlay.remove(); overlay = null;
+            closeOverlay();
         }
 
         function finish() {
@@ -514,7 +529,7 @@
                 }
             });
 
-            overlay.remove(); overlay = null;
+            closeOverlay();
 
             if (backfillMed) {
                 window.Modals.backfill(backfillMed);
@@ -525,6 +540,14 @@
 
         overlay = document.createElement('div');
         overlay.className = 'onb-back';
+        // A dialog: named by the step heading (redrawn with each step, so the id sits on
+        // the heading), focus moves in, Tab stays in.
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-labelledby', 'obTitle');
+        overlay.tabIndex = -1;
+        const wizard = overlay;
+        wizard.addEventListener('keydown', e => { if (e.key === 'Tab') window.UI.trapTab(e, wizard); });
         document.body.appendChild(overlay);
         if (isReplay && !ctx.importChoice) {
             // replays shouldn't re-offer imports that would duplicate data; an account
@@ -532,6 +555,7 @@
             ctx.importChoice = 'fresh';
         }
         render();
+        overlay.focus({ preventScroll: true });
     }
 
     // called by app.js after a mid-wizard login finishes syncing: if the
@@ -541,7 +565,7 @@
         const S = window.Store;
         if ((result === 'downloaded' || result === 'in-sync') && S.hasData()) {
             S.update(s => { s.settings.onboardedAt = s.settings.onboardedAt || Date.now(); });
-            overlay.remove(); overlay = null;
+            closeOverlay();
             toast('Welcome back — your account data is loaded');
         }
     }

@@ -259,6 +259,49 @@
     }
 
     /**
+     * When one dose, through its formulation, is at its highest, and how high.
+     *
+     * The level can only rise while something is still arriving. A first-order
+     * component falls from its own Tmax on, a zero-order one from the moment its
+     * release ends, so once every component is past that point the sum only falls:
+     * the peak lies between 0 and the latest such moment. That range is scanned and
+     * the best sample refined, so a patch worn for days is found as exactly as a
+     * tablet (a fixed 24 or 36 h scan stopped long before a 3.5-day patch peaks).
+     *
+     * @param {{amount:number, delayH:number, zeroOrderH:number}[]} components
+     * @param {number|null} ka per hour
+     * @param {number} ke per hour
+     * @returns {{tH:number, v:number}|null} null when nothing ever arrives
+     */
+    function peakOf(components, ka, ke) {
+        if (!Array.isArray(components) || !components.length || !(ke > 0)) return null;
+        const tm = tmaxOf(ka, ke);
+        let end = 0;
+        for (const c of components) {
+            const own = c.zeroOrderH > 0 ? c.zeroOrderH : (tm > 0 ? tm : 0);
+            end = Math.max(end, (Number(c.delayH) || 0) + own);
+        }
+        if (!(end > 0)) return null;
+        const at = h => componentsLevel(components, ka, ke, h);
+        const N = 400;
+        let bestH = 0, best = 0;
+        for (let i = 1; i <= N; i++) {
+            const h = end * i / N, v = at(h);
+            if (v > best) { best = v; bestH = h; }
+        }
+        if (!(best > 0)) return null;
+        // Refine inside the two sample gaps around the best sample. One dose's curve
+        // is single-peaked that close in, so narrowing by thirds converges on it.
+        let lo = Math.max(0, bestH - end / N), hi = Math.min(end, bestH + end / N);
+        for (let k = 0; k < 60; k++) {
+            const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+            if (at(m1) < at(m2)) lo = m1; else hi = m2;
+        }
+        const h = (lo + hi) / 2, v = at(h);
+        return v >= best ? { tH: h, v } : { tH: bestH, v: best };
+    }
+
+    /**
      * Turn logged doses into per-substance absorption events.
      *
      * This is the graph walk: dose → product → substance → any downstream
@@ -365,16 +408,6 @@
         return out;
     }
 
-    /**
-     * Total amount of one substance on board at `atTs`.
-     *
-     * Doses superpose linearly — that is a property of the linear one-compartment
-     * model, not a simplification bolted on here — so this is a plain sum.
-     *
-     * @param {{events:Array}} row from buildLoad
-     * @param {number} atTs ms since epoch
-     * @returns {number} mg of free base
-     */
     /** Hours after which an event is under a millionth of itself (see data.js levelHorizonMs). */
     function eventHorizonH(e) {
         if (e._horizonH !== undefined) return e._horizonH;
@@ -386,6 +419,16 @@
         return e._horizonH;
     }
 
+    /**
+     * Total amount of one substance on board at `atTs`.
+     *
+     * Doses superpose linearly — that is a property of the linear one-compartment
+     * model, not a simplification bolted on here — so this is a plain sum.
+     *
+     * @param {{events:Array}} row from buildLoad
+     * @param {number} atTs ms since epoch
+     * @returns {number} mg of free base
+     */
     function levelAt(row, atTs) {
         if (!row || !row.events.length) return 0;
         let total = 0;
@@ -597,6 +640,6 @@
         keFromHalfLife, solveKa, bateman, tmaxOf, paramsFor,
         buildLoad, levelAt, contributionsAt, isModellable, unmodellable,
         thresholdFraction, effectThreshold, nextCrossingBelow,
-        zeroOrderRelease, releaseComponents, componentsLevel,
+        zeroOrderRelease, releaseComponents, componentsLevel, peakOf,
     };
 })();

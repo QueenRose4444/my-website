@@ -42,14 +42,23 @@
             $$('[data-page="meds"], [data-page="calendar"]').forEach(b => { b.style.display = medsOn ? '' : 'none'; });
             if (!medsOn && (this.page === 'meds' || this.page === 'calendar')) this.page = 'dashboard';
             // nav active states
-            $$('[data-page]').forEach(b =>
-                b.classList.toggle('active', b.dataset.page === this.page));
+            $$('[data-page]').forEach(b => {
+                const here = b.dataset.page === this.page;
+                b.classList.toggle('active', here);
+                if (here) b.setAttribute('aria-current', 'page');
+                else b.toggleAttribute('aria-current', false);
+            });
             const main = $('#appMain');
             const V = window.Views;
-            if (this.page === 'history') V.renderHistory(main);
-            else if (this.page === 'calendar') V.renderCalendar(main);
-            else if (this.page === 'meds') V.renderMeds(main);
-            else V.renderDashboard(main);
+            // keepFocus: the page is rebuilt on every store change, so a keyboard user's
+            // focus is put back on the equivalent control instead of dropping to <body>.
+            const redraw = () => {
+                if (this.page === 'history') V.renderHistory(main);
+                else if (this.page === 'calendar') V.renderCalendar(main);
+                else if (this.page === 'meds') V.renderMeds(main);
+                else V.renderDashboard(main);
+            };
+            window.UI.keepFocus(main, redraw);
             this.renderTopbarAuth();
             this.renderSyncDot();
         },
@@ -199,6 +208,9 @@
                     break;
                 case 'med-dots':
                     S().update(s => { s.settings.medShowDots = s.settings.medShowDots === false; });
+                    break;
+                case 'med-expected':
+                    S().update(s => { s.settings.medShowExpected = s.settings.medShowExpected !== true; });
                     break;
                 case 'med-ydensity':
                     S().update(s => {

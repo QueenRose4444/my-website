@@ -1251,7 +1251,10 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
 }
 .dose-hl-cell input { padding: 4px 6px !important; min-height: 28px !important; font-size: 12px !important; }
 
-.freq-row { display: grid; grid-template-columns: 1fr 1.2fr; gap: 6px; }
+.freq-row { display: grid; grid-template-columns: minmax(4.5em, 0.8fr) 1.4fr; gap: 6px; }
+/* a row whose fields need the full width on a phone: the unit select ("× per day")
+   was cut to "× per" at half width */
+@media (max-width: 520px) { .field-row.stack-sm { grid-template-columns: 1fr; } }
 
 .bf-step { display: grid; grid-template-columns: 70px 1fr 50px; gap: 8px; align-items: center; margin-bottom: 6px; }
 .bf-dose { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
@@ -1773,7 +1776,7 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
 .mc-help .mh-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; font-size: 13px; }
 
 /* The dialog takes focus so screen readers announce it; no ring around the whole sheet. */
-.modal:focus { outline: none; }
+.modal:focus, .drawer:focus, .onb-back:focus { outline: none; }
 
 /* The add/edit med form, in four groups. */
 .form-group { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }

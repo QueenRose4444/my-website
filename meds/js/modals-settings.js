@@ -244,20 +244,36 @@
         back.className = 'drawer-back';
         const drawer = document.createElement('div');
         drawer.className = 'drawer';
+        // A dialog, like the sheets: named by its heading (which is redrawn with the rest,
+        // so the id is on the heading each time), focus moves in, Tab stays in, and focus
+        // goes back to the control that opened it.
+        drawer.setAttribute('role', 'dialog');
+        drawer.setAttribute('aria-modal', 'true');
+        drawer.setAttribute('aria-labelledby', 'drawerTitle');
+        drawer.tabIndex = -1;
+        const opener = /** @type {HTMLElement|null} */ (document.activeElement);
         document.body.appendChild(back);
         document.body.appendChild(drawer);
         // Escape closes it, as it closes a dialog; a dialog opened from inside the
-        // drawer takes the key first (it is in front, and it handles its own).
+        // drawer takes the key first (it is in front, and it handles its own). Tab is
+        // kept inside the drawer the same way: a dialog over it does its own trapping.
         const onKey = e => {
-            if (e.key === 'Escape' && !document.querySelector('.modal-back, .modal')) close();
+            if (document.querySelector('.modal-back, .modal')) return;
+            if (e.key === 'Escape') close();
+            else if (e.key === 'Tab') window.UI.trapTab(e, drawer);
         };
-        const close = () => { back.remove(); drawer.remove(); document.removeEventListener('keydown', onKey, true); };
+        const close = () => {
+            back.remove(); drawer.remove(); document.removeEventListener('keydown', onKey, true);
+            if (opener && opener.isConnected && typeof opener.focus === 'function') {
+                try { opener.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+            }
+        };
         // capture: runs before the page's own Escape handler closes a dialog, so the
         // dialog's presence is still seen here
         document.addEventListener('keydown', onKey, true);
         back.addEventListener('click', close);
 
-        const render = () => {
+        const draw = () => {
             const set = S.state.settings;
             const loggedIn = S.isLoggedIn();
             // Changes the sync made on its own — a catch-up from the account copy,
@@ -268,7 +284,7 @@
             const locs = set.shotLocations || [];
 
             drawer.innerHTML = `
-                <div class="drawer-head"><h2>Settings</h2><button class="icon-btn" data-act="close">${Icons.close}</button></div>
+                <div class="drawer-head"><h2 id="drawerTitle">Settings</h2><button class="icon-btn" data-act="close" aria-label="Close settings">${Icons.close}</button></div>
 
                 <div class="setting-block">
                     <div class="sr-label">Account</div>
@@ -313,7 +329,7 @@
                     <div class="setting-row"><span class="sr-sub">Accent</span>
                         <div class="swatch-row">
                             ${[['teal', '#5fc8c8'], ['violet', '#a78bfa'], ['amber', '#f0b955'], ['green', '#6fcf97'], ['rose', '#f48fb1']].map(([k, c]) =>
-                                `<button class="swatch-btn ${set.accent === k ? 'active' : ''}" style="background:${c}" data-set="accent" data-val="${k}"></button>`).join('')}
+                                `<button class="swatch-btn ${set.accent === k ? 'active' : ''}" style="background:${c}" data-set="accent" data-val="${k}" aria-label="${k[0].toUpperCase() + k.slice(1)} accent"></button>`).join('')}
                         </div></div>
                 </div>
 
@@ -361,6 +377,8 @@
                         return D.presetCategories().map(c => `<button type="button" class="chip sm ${shown.includes(c) ? 'active' : ''}" data-preset-group="${escapeHtml(c)}" aria-pressed="${shown.includes(c)}">${escapeHtml(c)}</button>`).join('');
                     })()}</div>
                     <div class="dim-sm" style="margin-top:8px">Hidden groups are still found by search, the Jump list and “Show all groups”.</div>
+                    <div class="setting-row" style="margin-top:8px"><span class="sr-sub">Group chips under Jump (a row of one-tap shortcuts)</span>
+                        <div class="toggle ${set.presetChipRow === true ? 'on' : ''}" data-toggle="presetChipRow"></div></div>
                 </div>
 
                 <div class="setting-block">
@@ -448,10 +466,10 @@
                     ${set.dueNowList !== false ? `<div class="setting-row"><span class="sr-sub">List a dose before it is due</span>
                         <div class="chip-grp">${window.DueNow.LEAD_CHOICES.map(n => chip('dueSoonMin', String(n),
                             n === 0 ? 'Not before' : n === 60 ? '1 hour' : n + ' min', String(window.DueNow.config(set).leadMin))).join('')}</div></div>
-                    <div class="setting-row"><span class="sr-sub">Its "Taken" logs the dose at</span>
+                    <div class="setting-row"><span class="sr-sub">The button that comes first logs</span>
                         <div class="chip-grp">${chip('reminderTakenAt', 'due', 'the time it was due', window.DueNow.config(set).takenAt)}${
                             chip('reminderTakenAt', 'tap', 'the time I press', window.DueNow.config(set).takenAt)}</div></div>
-                    <div class="dim-sm">Doses that are due get Taken and Skip buttons on the dashboard and in the Log sheet, so several can be ticked off at once. A dose that is not due yet is always logged at the time you press. The same choice is used by the Taken button on a reminder.</div>` : ''}
+                    <div class="dim-sm">A dose that is due gets one button per time, each showing the time it logs (“Took it at 9:00 AM”, “Taking it now”), plus Other time… and Skip, on the dashboard and in the Log sheet. This choice only sets which comes first, what “All taken” logs, and what a reminder's Taken logs. A dose that is not due yet is logged at the time you press.</div>` : ''}
                     <div class="setting-row"><span class="sr-sub">Med graph: days ahead</span>
                         <span style="display:inline-flex;gap:6px;align-items:center">
                             <button class="chip ${set.medProjection === 'auto' || set.medProjection == null ? 'active' : ''}" data-act="proj-auto">Auto</button>
@@ -514,7 +532,7 @@
                         <div class="setting-row" id="reminderTakenRow"><span class="sr-sub">"Taken" logs the dose at</span>
                             <div class="chip-grp">${chip('reminderTakenAt', 'due', 'the time it was due', rc.takenAt)}${
                                 chip('reminderTakenAt', 'tap', 'the time I press', rc.takenAt)}</div></div>
-                        <div class="dim-sm">The same choice as the Due now list's "Taken": changing one changes both.</div>
+                        <div class="dim-sm">The same choice also sets which button comes first in the Due now list: changing one changes both.</div>
                         <div class="setting-row" id="reminderRepeatRow"><span class="sr-sub">If a reminder is not answered, send it again</span>
                             <div class="chip-grp">${window.Push.REPEAT_CHOICES.map(n =>
                                 chip('reminderRepeatMin', String(n), n ? `every ${n} min` : 'Off', String(rc.repeatMin))).join('')}</div></div>
@@ -754,7 +772,11 @@
                 if (ok) { S.resetAll(); close(); toast('All data reset'); }
             });
         };
+        // Every change redraws the whole drawer; keepFocus puts focus back on the control
+        // that was pressed.
+        const render = () => window.UI.keepFocus(drawer, draw);
         render();
+        drawer.focus({ preventScroll: true });
     }
 
     // Each file adds to the shared namespace rather than replacing it, so app.js can

@@ -136,18 +136,26 @@
         const m = it.med, id = escapeHtml(m.id);
         const btn = (act, label, cls) =>
             `<button type="button" class="btn small ${cls}" data-due="${act}" data-med="${id}">${label}</button>`;
+        // Two different facts, so two buttons, each saying the time it will log: it was
+        // taken when it was due and not logged yet, or it is being taken now. One
+        // "Taken" whose time came from a setting logged the wrong one without saying so.
+        // Late, "now" is offered only while taking it late is what the medication's
+        // missed-dose guidance says. Coming up, only "now" exists. The setting only
+        // decides which of the two is highlighted.
+        const cfg = config(set);
+        const today = it.nd.date && D.ymd(new Date(it.dueTs)) === D.ymd(new Date(now));
+        const dueAt = D.fmtTimeStr(it.nd.time, set);
+        const thenLabel = today ? `Took it at ${dueAt}` : `Took it ${D.dayLabel(it.nd.date).toLowerCase()} ${dueAt}`;
+        const nowOk = it.canNow && (it.status !== 'late' || it.late.action === 'take');
+        const thenOk = it.status !== 'soon' && it.canThen;
+        const nowFirst = it.status === 'soon' || (cfg.takenAt === 'tap' && it.status !== 'late') || !thenOk;
         let acts = '';
-        if (it.status === 'late') {
-            // Two different facts, so two buttons: it was taken on time and not logged,
-            // or it is being taken late now (offered only while taking it late is what
-            // the medication's missed-dose guidance says).
-            if (it.canThen) acts += btn('then', 'Took it then', 'primary');
-            if (it.canNow && it.late.action === 'take') acts += btn('now', 'Taking it now', '');
-        } else if (plainOk(it)) {
-            acts += btn('take', 'Taken', 'primary');
-        }
+        const nowBtn = nowOk ? btn('now', 'Taking it now', nowFirst ? 'primary' : '') : '';
+        const thenBtn = thenOk ? btn('then', escapeHtml(thenLabel), nowFirst ? '' : 'primary') : '';
+        acts += nowFirst ? nowBtn + thenBtn : thenBtn + nowBtn;
+        acts += btn('open', 'Other time…', 'ghost');
         if (it.status !== 'soon') acts += btn('skip', 'Skip', 'ghost');
-        const blocked = it.status === 'late' ? !it.canThen : !plainOk(it);
+        const blocked = !nowOk && !thenOk;
         return `<div class="due-row is-${it.status}" data-due-row="${id}">
             <button type="button" class="due-main" data-due="open" data-med="${id}" title="Open the full form">
                 <span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>
@@ -171,10 +179,10 @@
         const title = list.some(it => it.status !== 'soon') ? 'Due now' : 'Coming up';
         return `<div class="due-head">
                 <span class="card-title">${title}</span>
-                ${plain.length > 1 ? `<button type="button" class="btn small" data-due="all">All ${plain.length} taken</button>` : ''}
+                ${plain.length > 1 ? `<button type="button" class="btn small" data-due="all">All ${plain.length} taken ${cfg.takenAt === 'tap' ? 'now' : 'when due'}</button>` : ''}
             </div>
             <div class="due-list">${list.map(it => rowHtml(it, set, now)).join('')}</div>
-            <div class="dim-sm due-note">Taken logs the usual dose at ${cfg.takenAt === 'tap' ? 'the time you press it' : 'the time it was due'}. Press a name for the full form.</div>`;
+            <div class="dim-sm due-note">Each button logs the usual dose at the time it shows. Other time… or a name opens the full form.</div>`;
     }
 
     /** For the dashboard. */
@@ -192,7 +200,8 @@
     function refresh() {
         const inner = listHtml();
         document.querySelectorAll('[data-due-live]').forEach(el => {
-            if (inner) el.innerHTML = inner; else el.remove();
+            // keepFocus: a redraw must not drop keyboard focus to <body>
+            window.UI.keepFocus(/** @type {HTMLElement} */ (el), () => { if (inner) el.innerHTML = inner; else el.remove(); });
         });
     }
 
