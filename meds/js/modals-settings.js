@@ -85,7 +85,7 @@
                 <div id="exportWrap" style="display:none">
                     <p class="confirm-text">Download a JSON backup of all your doses, weights, meds, supply and settings. The file also works with the old site's import.</p>
                     <div class="container-hint col">
-                        <div><strong>${S.state.shots.length}</strong> doses · <strong>${S.state.weights.length}</strong> weights · <strong>${(S.state.pains || []).length}</strong> pain entries · <strong>${S.state.meds.length}</strong> meds · <strong>${S.state.pens.length}</strong> supply items</div>
+                        <div><strong>${S.state.shots.length}</strong> doses · <strong>${S.state.weights.length}</strong> weights · <strong>${(S.state.pains || []).length}</strong> pain entries · ${(S.state.labs || []).length ? `<strong>${S.state.labs.length}</strong> blood test results · ` : ''}<strong>${S.state.meds.length}</strong> meds · <strong>${S.state.pens.length}</strong> supply items</div>
                     </div>
                 </div>
                 <div id="reportWrap" style="display:none">
@@ -346,6 +346,8 @@
                         <div class="chip-grp">${chip('timeFormat', '12hr', '12h', set.timeFormat)}${chip('timeFormat', '24hr', '24h', set.timeFormat)}</div></div>
                     <div class="setting-row"><span class="sr-sub">Date</span>
                         <div class="chip-grp">${chip('dateFormat', 'dd/mm/yyyy', 'DD/MM', set.dateFormat)}${chip('dateFormat', 'mm/dd/yyyy', 'MM/DD', set.dateFormat)}${chip('dateFormat', 'yyyy/mm/dd', 'YYYY/MM', set.dateFormat)}</div></div>
+                    <div class="setting-row"><span class="sr-sub">Currency (med prices)</span>
+                        <div class="chip-grp">${['AUD', 'NZD', 'USD', 'CAD', 'GBP', 'EUR'].map(c => chip('currency', c, c, set.currency || 'AUD')).join('')}</div></div>
                     <div class="setting-row"><span class="sr-sub">Week starts</span>
                         <div class="chip-grp">${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
                             .map(dn => chip('weekStart', dn, dn.slice(0, 3), set.weekStart)).join('')}</div></div>
@@ -416,6 +418,15 @@
                         <div class="chip-grp">${[['kind', 'Kind'], ['context', 'When'], ['coping', 'Carry on?'], ['note', 'Note']].map(([k, l]) =>
                             `<button class="chip ${(set.painQuickFields || []).includes(k) ? 'active' : ''}" data-pq="${k}">${l}</button>`).join('')}</div></div>
                     <div class="dim-sm">The rest stays under "More detail".</div>` : ''}
+                </div>
+
+                <div class="setting-block">
+                    <div class="sr-label">Blood tests</div>
+                    <div class="setting-row"><span class="sr-sub">Blood tests (experimental)</span>
+                        <div class="toggle ${set.labsTrackingEnabled ? 'on' : ''}" data-toggle="labsTrackingEnabled"></div></div>
+                    <div class="dim-sm">Type in your blood test results to see them over time against your dose changes. For estradiol and vitamin D it estimates the level between tests, fitted to your own results. Experimental, and not medical advice.</div>
+                    ${set.labsTrackingEnabled ? `<div class="setting-row"><span class="sr-sub">${(S.state.labs || []).length} result${(S.state.labs || []).length === 1 ? '' : 's'}</span>
+                        <button class="btn small" data-act="open-labs">Open Blood tests</button></div>` : ''}
                 </div>
 
                 <div class="setting-block">
@@ -766,6 +777,7 @@
                 render();
             }));
             act('[data-act="import-export"]', () => { close(); importExport(); });
+            act('[data-act="open-labs"]', () => { close(); window.App.setPage('labs'); });
             act('[data-act="replay-onboarding"]', () => { close(); window.Onboarding.start(true); });
             act('[data-act="reset"]', async () => {
                 const ok = await confirmModal('Reset ALL data (doses, weights, meds, supply, settings)? This also clears your server copy if signed in.', { danger: true, yesLabel: 'Reset everything' });

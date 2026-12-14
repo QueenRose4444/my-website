@@ -197,6 +197,40 @@
  */
 
 /**
+ * One blood test result, as the lab reported it. The value stays in the lab's own
+ * unit; labs.js converts to the analyte's canonical unit wherever results are compared.
+ *
+ * @typedef {Object} LabResult
+ * @property {string} id
+ * @property {number} timestamp         when the blood was drawn
+ * @property {string} date              'YYYY-MM-DD'
+ * @property {string} time              'HH:MM'
+ * @property {string} analyte           a key of Labs.ANALYTES, or 'other'
+ * @property {string} [name]            what was measured, for 'other'
+ * @property {number} value
+ * @property {string} unit
+ * @property {number} [refLow]          the lab's reference range, in `unit`
+ * @property {number} [refHigh]
+ * @property {string} [note]
+ */
+
+/**
+ * One calibration of an analyte against the amount of its medicine on board.
+ *
+ * @typedef {Object} LabCalibration
+ * @property {number} baseline          canonical units with nothing on board
+ * @property {number} nBaseline         results the baseline is the mean of
+ * @property {number[]} ratios          per on-medicine result: (value - baseline) / amount
+ * @property {number} nOn               on-medicine results the band is made from
+ * @property {number} nLowAmount        on-medicine results left out: too little on board
+ *                                      (Labs.MIN_AMOUNT_SHARE)
+ * @property {boolean} canEstimate      at least Labs.MIN_ON_RESULTS on-medicine results
+ * @property {number|null} from         first result time (ms); no estimate before it
+ * @property {number|null} to           last time an estimate may be drawn (ms)
+ * @property {number} zeroBelow         an amount on board at or under this counts as none
+ */
+
+/**
  * A supply container — a container, a box, a bottle. Called a "container" in storage.
  *
  * @typedef {Object} Container
@@ -213,6 +247,8 @@
  *                                      is the field a correction actually writes to
  * @property {boolean} [manuallyExhausted]  user said it is empty even though the
  *                                      logged doses do not account for all of it
+ * @property {number|null} [price]      what this container cost, in Settings' currency; 0 = free;
+ *                                      none = not entered (no cost shown)
  * @property {string|null} [note]       'estimated' marks one the backfill estimator
  *                                      invented; clearEstimated() deletes those
  * @property {string} [openedDate]     'YYYY-MM-DD'. Set by recomputeContainerState from
@@ -251,6 +287,7 @@
  * @property {boolean} [weightTrackingEnabled]
  * @property {boolean} [medsTrackingEnabled]   false hides every medication page and reminder
  * @property {boolean} [painTrackingEnabled]
+ * @property {boolean} [labsTrackingEnabled]  the experimental blood tests page and its Log row
  * @property {string} [quickMode]   '' | 'glp1' | 'adhd' | 'pain' | 'hrt' | 'general': what the
  *                                  person is mainly here for (MedData.QUICK_MODES)
  * @property {boolean} [presetChipRow] show the group chip row under Jump when adding a med (off by default)
@@ -275,6 +312,7 @@
  * @property {string} [theme]           DEVICE_KEY
  * @property {string} [accent]          DEVICE_KEY
  * @property {boolean} [dashAll]        DEVICE_KEY
+ * @property {string} [currency]        ISO code prices are in, 'AUD' by default
  * @property {string} [medRange]        DEVICE_KEY
  * @property {boolean} [medChartOpts] the med chart's Options rows are open; DEVICE_KEY, closed by default
  * @property {boolean} [medShowSummary] the per-med levels table under the med chart; DEVICE_KEY, on by default
@@ -332,6 +370,7 @@
  * @property {Dose[]} doseLog
  * @property {Weight[]} weights
  * @property {Skip[]} [skips]           scheduled doses skipped on purpose
+ * @property {LabResult[]} [labs]       blood test results entered by hand
  * @property {Container[]} containers
  * @property {Settings} settings
  * @property {Object} user

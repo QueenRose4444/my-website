@@ -29,6 +29,12 @@ declare global {
         DueNow: any;
         /** pain-chart.js — pain over time, as SVG. */
         PainChart: any;
+        /** labs.js — the blood test catalogue, unit conversion and calibration. */
+        Labs: any;
+        /** labs-chart.js — one analyte's results over time, as SVG. */
+        LabsChart: any;
+        /** labs-view.js — the Blood tests page. */
+        LabsView: any;
         /** report.js — the doctor-visit spreadsheet. */
         Report: any;
         /** pk.js — the Bateman one-compartment model. */

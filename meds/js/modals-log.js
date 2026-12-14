@@ -358,8 +358,9 @@
         // A stopped medication is not offered here (and is never "overdue"): restart it first.
         const meds = medsOn ? D.orderMedsForPicker(S.activeMeds(), S.state.shots, set, undefined, S.state.skips) : [];
         const pain = !!set.painTrackingEnabled;
-        if (!medsOn && set.weightTrackingEnabled === false && !pain) { toast('Turn on something to track in Settings'); return; }
-        if (!meds.length && set.weightTrackingEnabled === false && !pain) { M().addMed(); return; }
+        const labs = !!set.labsTrackingEnabled && !!M().logLab;
+        if (!medsOn && set.weightTrackingEnabled === false && !pain && !labs) { toast('Turn on something to track in Settings'); return; }
+        if (!meds.length && set.weightTrackingEnabled === false && !pain && !labs) { M().addMed(); return; }
         // Scheduled doses with nothing logged in the last 7 days, across every med being
         // taken: one row here opens them all as one list (the Meds page has one per med).
         const missedN = medsOn ? missedCount() : 0;
@@ -404,6 +405,11 @@
                 ${set.weightTrackingEnabled !== false ? `<button class="sheet-row" data-sheet-weight>
                     <span class="qicon sm">${Icons.scale}</span>
                     <span class="sheet-main">Log weight</span>
+                </button>` : ''}
+                ${labs ? `<button class="sheet-row" data-sheet-labs>
+                    <span class="qicon sm">${window.LabsView ? window.LabsView.flask : Icons.chart}</span>
+                    <span class="sheet-main">Log blood test</span>
+                    <span class="sheet-sub">experimental</span>
                 </button>` : ''}
                 ${missedN ? `<button class="sheet-row" data-sheet-missed>
                     <span class="qicon sm">${Icons.history}</span>
@@ -450,6 +456,7 @@
                     if (e.target.closest('[data-sheet-weight]')) { close(); logWeight(); }
                     if (e.target.closest('[data-sheet-pain]')) { close(); M().logPain(); }
                     if (e.target.closest('[data-sheet-checkin]')) { close(); M().painCheckin(); }
+                    if (e.target.closest('[data-sheet-labs]')) { close(); M().logLab(); }
                     if (e.target.closest('[data-sheet-addmed]')) { close(); M().addMed(); }
                     if (e.target.closest('[data-sheet-missed]')) { close(); catchUp(null); }
                 });

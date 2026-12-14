@@ -115,6 +115,14 @@
             }
             if (coll === 'meds' || coll === 'trashedMeds') return item.name || item.id;
             if (coll === 'pens') return `Supply of ${item.dose ?? '?'} (${item.capacity ?? '?'} doses)`;
+            const on = item.timestamp ? ' on ' + D.fmtDateShort(item.timestamp) : '';
+            if (coll === 'labs') {
+                const name = window.Labs ? window.Labs.displayName(item) : (item.name || item.analyte || 'Blood test');
+                return `${name} ${item.value} ${item.unit || ''}`.trim() + on;
+            }
+            if (coll === 'pains') {
+                return (item.kind === 'checkin' ? 'Daily pain check-in' : `Pain ${item.score}/10`) + on;
+            }
             return String(item.id || 'an entry');
         } catch (e) {
             return String((item && item.id) || 'an entry');
@@ -124,6 +132,7 @@
     const ENTRY_NOUN = {
         shots: 'dose', weights: 'weight', meds: 'medication',
         trashedMeds: 'medication', pens: 'supply',
+        labs: 'blood test result', pains: 'pain entry',
     };
 
     function syncItemConflicts(collisions) {

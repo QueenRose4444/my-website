@@ -42,7 +42,7 @@
     // it answered. (DEVICE_KEYS are hidden already — they are the settings
     // collection's `ignore` list.)
     const CONFLICT_HIDDEN = ['shots.timestamp', 'shots.notifKey', 'weights.timestamp', 'pains.timestamp',
-        'skips.timestamp', 'skips.notifKey', 'skips.recordedAt', 'skips.source']
+        'labs.timestamp', 'skips.timestamp', 'skips.notifKey', 'skips.recordedAt', 'skips.source']
         .concat(VIEW_ONLY_SETTINGS.map(k => 'settings.' + k));
 
     // What the sync engine treats as items. /sync-wip.js knows nothing about doses —
@@ -75,6 +75,9 @@
         // Pain entries and DVPRS daily check-ins, told apart by `kind`. One
         // collection for both, so pain tracking costs one registration, not two.
         { name: 'pains', identity: x => x.id, timestamp: x => x.timestamp },
+        // Blood test results, entered by hand (labs.js has the catalogue and the
+        // arithmetic). Optional, like pain: nothing reads it unless it is switched on.
+        { name: 'labs', identity: x => x.id, timestamp: x => x.timestamp },
         // Scheduled doses the person chose NOT to take ("Skip" on a reminder or in
         // the app). Its own collection, not a kind of dose: everything that adds up
         // what was taken reads `shots` and must never see these.
@@ -99,6 +102,7 @@
         shots: 'doses',
         weights: 'weights',
         pains: 'pain entries',
+        labs: 'blood test results',
         skips: 'skipped doses',
         meds: 'medications',
         trashedMeds: 'archived medications',
@@ -133,6 +137,9 @@
         painWords: [],                // those descriptions, index = the number (0-10)
         painWordSet: '',              // or a published set of descriptions on the plain 0-10 ('mankoski')
         painQuickFields: [],          // pain details shown up front instead of under "More detail"
+        // Blood test results and the estimate between them: opt-in and experimental.
+        // Off means no Log row, no page link; the results stay stored.
+        labsTrackingEnabled: false,
         // How meds are ordered wherever one is picked: 'smart' | 'most' | 'time' | 'az' | 'custom'
         medPickerOrder: 'smart',
         medCustomOrder: [],
@@ -169,6 +176,7 @@
         weightRange: 'm',
         historyPageSize: 20,  // rows per page on the History tables
         pushEnabled: false,   // dose/supply push reminders on THIS device
+        currency: 'AUD',      // what prices on containers are in (cost per dose / per month)
         supplyAlertDays: 1,   // supply-low push when ≤ this many days of doses left
         // The buttons on a dose reminder, in order: a phone that draws fewer shows the
         // first ones. Kept as text so the settings chips can write them directly.
@@ -285,6 +293,7 @@
             shots: [],
             weights: [],
             pains: [],
+            labs: [],
             skips: [],
             pens: [],
             substances: [],
@@ -308,10 +317,10 @@
     // `state`, and put back into its collection for everything that leaves this
     // device (the saved copy and the sync). A record with no id cannot be named by a
     // deletion and is still dropped.
-    const HELD_COLLECTIONS = ['shots', 'weights', 'pains', 'skips'];
+    const HELD_COLLECTIONS = ['shots', 'weights', 'pains', 'labs', 'skips'];
     /** @type {WeakMap<object, Object<string, object[]>>} a normalized state -> what it held back */
     const HELD = new WeakMap();
-    const noneHeld = () => ({ shots: [], weights: [], pains: [], skips: [] });
+    const noneHeld = () => ({ shots: [], weights: [], pains: [], labs: [], skips: [] });
 
     /**
      * `state` with its held records back in their collections (a new top-level object
@@ -373,7 +382,7 @@
                 // empty blob from the backend looks like {shotHistory:[],weightHistory:[],settings:{}}
                 accept: (raw) => !!raw && raw.version === 2,
                 canonical: (s) => self.canonical(s),
-                hasData: (s) => !!(s && ((s.shots || []).length || (s.weights || []).length || (s.meds || []).length || (s.pains || []).length)),
+                hasData: (s) => !!(s && ((s.shots || []).length || (s.weights || []).length || (s.meds || []).length || (s.pains || []).length || (s.labs || []).length)),
                 // union both sides, dedupe by content key — mergeIn mutates state
                 merge: (theirs) => { self.mergeIn(theirs); return self.syncState(); },
                 // ...so the conflict dialog's preview merges into its own copy instead.
@@ -565,6 +574,28 @@
                         && (x.scale === 'nrs' || x.scale === 'dvprs'))))) return null;
                     x = Object.assign({}, x);
                     return when(x) ? x : null;
+                },
+                // A blood test result needs what was measured and a number. Everything
+                // typed as text is drawn into the page, so it is kept short and plain.
+                labs: (x) => {
+                    if (!(x && x.id && x.timestamp && typeof x.analyte === 'string' && x.analyte.trim())) return null;
+                    const value = num(x.value);
+                    if (value === null) return null;
+                    x = Object.assign({}, x);
+                    if (!when(x)) return null;
+                    const plain = (v, max) => String(v).replace(/[<>]/g, '').trim().slice(0, max).trim();
+                    x.id = String(x.id);
+                    x.value = value;
+                    x.analyte = plain(x.analyte, 40);
+                    x.unit = typeof x.unit === 'string' || typeof x.unit === 'number' ? plain(x.unit, 16) : '';
+                    if ('name' in x) { const n = x.name != null ? plain(x.name, 60) : ''; if (n) x.name = n; else delete x.name; }
+                    for (const k of ['refLow', 'refHigh']) {
+                        if (!(k in x)) continue;
+                        const r = num(x[k]);
+                        if (r === null) delete x[k]; else x[k] = r;
+                    }
+                    if ('note' in x) { if (typeof x.note === 'string' && x.note.trim()) x.note = x.note.slice(0, 500); else delete x.note; }
+                    return x;
                 },
                 // A skip is only "this med, this slot": it needs both.
                 skips: (x) => {
@@ -1031,6 +1062,34 @@
             return true;
         },
 
+        /**
+         * Add a blood test result, or replace the one with the same id. The date and
+         * time are taken from `timestamp`, so the three always agree.
+         * @param {Partial<LabResult>} entry
+         * @returns {LabResult} the result as stored
+         */
+        saveLab(entry) {
+            const e = /** @type {LabResult} */ (Object.assign({}, entry));
+            if (!e.id) e.id = 'lab_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+            if (!e.timestamp) e.timestamp = Date.now();
+            const dt = new Date(e.timestamp);
+            e.date = D.ymd(dt);
+            e.time = D.hm(dt);
+            this.update(s => {
+                s.labs = s.labs || [];
+                const i = s.labs.findIndex(x => x.id === e.id);
+                if (i >= 0) s.labs[i] = e; else s.labs.push(e);
+            });
+            return e;
+        },
+
+        /** @returns {boolean} false if there was no such result. */
+        deleteLab(id) {
+            if (!(this.state.labs || []).some(x => x.id === id)) return false;
+            this.update(s => { s.labs = s.labs.filter(x => x.id !== id); });
+            return true;
+        },
+
         /** @returns {boolean} false if there was no such entry. */
         deleteWeight(id) {
             if (!this.state.weights.some(x => x.id === id)) return false;
@@ -1434,6 +1493,17 @@
                     : 'Pain ' + p.score + '/10' + (p.areas && p.areas.length && window.Pain
                         ? ' · ' + p.areas.map(window.Pain.areaLabel).join(', ') : '')) + ' · ' + when(p.timestamp) },
                 skips: { label: 'Skipped doses', item: x => medName(x.medId) + ' · ' + when(x.timestamp) },
+                labs: { label: 'Blood test results', item: x => (window.Labs ? window.Labs.displayName(x) : x.analyte)
+                    + ' ' + x.value + ' ' + (x.unit || '') + ' · ' + when(x.timestamp) },
+                'labs.value': 'Result',
+                'labs.unit': 'Unit',
+                'labs.analyte': 'Test',
+                'labs.name': 'Test name',
+                'labs.refLow': 'Range from',
+                'labs.refHigh': 'Range to',
+                'labs.note': 'Note',
+                'labs.date': { label: 'Date', values: day },
+                'labs.time': { label: 'Time', values: clock },
                 'skips.medId': { label: 'Medication', values: medName },
                 'skips.date': { label: 'Date', values: day },
                 'skips.time': { label: 'Time', values: clock },
@@ -1655,6 +1725,16 @@
             (incoming.pains || []).forEach(x => {
                 if (!x || painIds.has(x.id) || painKeys.has(x.timestamp + '|' + x.kind + '|' + x.score)) return;
                 s.pains.push(x);
+            });
+            // Blood test results: same id is this copy's version; otherwise the same
+            // moment, test, number and unit is the same result arriving twice.
+            s.labs = s.labs || [];
+            const labIds = new Set(s.labs.map(x => x.id));
+            const labKey = x => x.timestamp + '|' + x.analyte + '|' + x.value + '|' + x.unit;
+            const labKeys = new Set(s.labs.map(labKey));
+            (incoming.labs || []).forEach(x => {
+                if (!x || labIds.has(x.id) || labKeys.has(labKey(x))) return;
+                s.labs.push(x);
             });
             // Skips: same id, or the same med and slot, is the same skip arriving twice.
             s.skips = s.skips || [];

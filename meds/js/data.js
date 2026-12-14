@@ -1532,6 +1532,63 @@
         });
     }
 
+    /**
+     * How much of a med its schedule uses in a day, in the med's own unit. A multi-time
+     * plan adds its slots; anything else is one dose per interval. 0 for as-needed.
+     * @param {Med} med
+     * @param {number|null} targetDose the dose taken now
+     */
+    function dailyAmount(med, targetDose) {
+        if (isPRN(med)) return 0;
+        const freq = freqOf(med);
+        const slots = getScheduleSlots(med);
+        return (freq < 0.95 && slots.length >= 2)
+            ? slots.reduce((a, sl) => a + (sl.dose != null ? sl.dose : targetDose || 0), 0)
+            : (targetDose || 0) / Math.max(freq, 1 / 24);
+    }
+
+    /** A container's price as a number, or null when none was entered (0 = free). */
+    const priceOf = p => (p && p.price != null && p.price !== '' && Number.isFinite(Number(p.price)) && Number(p.price) >= 0)
+        ? Number(p.price) : null;
+
+    /**
+     * What a med costs, from the price of the container in use (else the newest one
+     * with a price): per dose, and per month on its schedule (none for as-needed).
+     * @param {Med} med
+     * @param {Container[]} containers this med's containers, recomputed
+     * @param {number|null} targetDose the dose taken now
+     * @returns {{perDose:number, perMonth:number|null, free:boolean}|null} null: no price entered
+     */
+    function medCost(med, containers, targetDose) {
+        const priced = (containers || []).filter(p => p.medId === med.id && priceOf(p) != null && p.capacity > 0 && p.dose > 0);
+        if (!priced.length) return null;
+        const live = priced.filter(p => !p.exhaustedDate);
+        const newest = list => list.slice().sort((a, b) =>
+            String(b.acquiredDate || b.openedDate || '').localeCompare(String(a.acquiredDate || a.openedDate || '')))[0];
+        const c = live.find(p => p.openedDate && p.used < p.capacity - 0.001) || newest(live.length ? live : priced);
+        // what one unit of the med's amount costs (per mg, per mcg, per IU…)
+        const perAmount = /** @type {number} */ (priceOf(c)) / (c.capacity * c.dose);
+        const dose = targetDose > 0 ? targetDose : c.dose;
+        const daily = dailyAmount(med, dose);
+        return { perDose: perAmount * dose, perMonth: daily > 0 ? perAmount * daily * DAYS_PER_MONTH : null, free: priceOf(c) === 0 };
+    }
+    // an average month, so 12 of them make a year
+    const DAYS_PER_MONTH = 365.25 / 12;
+
+    /** Money in the chosen currency (Settings), e.g. "$2.10". */
+    function fmtMoney(v, settings) {
+        const cur = (settings && settings.currency) || 'AUD';
+        try {
+            return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, currencyDisplay: 'narrowSymbol',
+                minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
+        } catch {
+            // No Intl currency support: a dollar sign only for the dollar currencies,
+            // otherwise the code itself ("GBP 2.10"), never a misleading "$".
+            const amount = (Math.round(v * 100) / 100).toFixed(2);
+            return ['AUD', 'USD', 'NZD', 'CAD'].includes(cur) ? '$' + amount : cur + ' ' + amount;
+        }
+    }
+
     // remaining full doses (at container strength) per dose value
     function supplyByDose(containers, medId) {
         const supply = {};
@@ -3122,7 +3179,7 @@
         resolveIngredients, ingredientBaseMg, substancesAcross, medPkParams, peakOffsetDays, doseBaseMg, medEffectThreshold,
         ingredientLedger, nextSafeTime, ceilingCheck, concurrentNsaids,
         nextAllowedDose, hasDoseTiming,
-        recomputeContainerState, supplyByDose, suggestContainerForDose,
+        recomputeContainerState, supplyByDose, suggestContainerForDose, dailyAmount, medCost, fmtMoney, priceOf,
         isPRN, freqOf, orderMedsForPicker, medPeakHours, doseSlotKey,
         inferContainersFromDoses, estimateBackfillDoses, predictNextDose,
         detectSchedule, lateDoseStatus, niceStep, DAY_NAMES,

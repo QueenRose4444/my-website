@@ -217,8 +217,8 @@ body.modal-open { overflow: hidden; }
     .stat-delta { font-size: 13px; }
     .supply-cell .sc-dose { font-size: 12px; }
     .supply-cell .sc-sub { font-size: 11.5px; }
-    .pen-foot { font-size: 13px; }
-    .pen-foot .k { font-size: 11.5px; }
+    .container-foot { font-size: 13px; }
+    .container-foot .k { font-size: 11.5px; }
     .tbl td { font-size: 13.5px; }
     .tbl th { font-size: 11.5px; }
     .mc-facts { font-size: 13.5px; }
@@ -458,9 +458,9 @@ button.link.no-ml { margin-left: 0; }
 .supply-cell.active { border-color: var(--accent-line); background: var(--accent-soft); }
 .supply-cell.active .sc-dose { color: var(--accent); }
 
-.pen-foot { display: flex; justify-content: space-between; font-size: 12px; font-family: var(--font-mono); padding-top: 12px; border-top: 1px solid var(--border); }
-.pen-foot .k { color: var(--text-3); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 2px; }
-.pen-foot .v { color: var(--text); }
+.container-foot { display: flex; justify-content: space-between; font-size: 12px; font-family: var(--font-mono); padding-top: 12px; border-top: 1px solid var(--border); }
+.container-foot .k { color: var(--text-3); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 2px; }
+.container-foot .v { color: var(--text); }
 
 /* ================================================
    Quick log row
@@ -1467,7 +1467,7 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
     .supply-cell .sc-num { font-size: 26px; }
     .meta-cell .v { font-size: 15px; }
     .meta-cell .vsub { font-size: 13px; }
-    .pen-foot .v { font-size: 14px; }
+    .container-foot .v { font-size: 14px; }
     .next-dose .when-time { font-size: 15px; }
     .tl-title { font-size: 14.5px; }
     .chart-tooltip { font-size: 13px; }
@@ -1684,6 +1684,11 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
 .sheet-row:active { background: var(--surface-2); }
 .sheet-row .sheet-main { font-weight: 500; }
 .sheet-row .sheet-sub { margin-left: auto; font-size: 11.5px; color: var(--text-3); font-family: var(--font-mono); }
+/* Supply card: what the med costs */
+.supply-cost { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-top: 10px; padding-top: 10px;
+    border-top: 1px solid var(--border); font-family: var(--font-mono); font-size: 13px; }
+.supply-cost .k { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); font-family: inherit; }
+
 /* under the level chart: each drawn med in its own unit */
 .lvl-summary { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
 .lvl-row { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; padding: 8px 2px; }
@@ -1829,3 +1834,34 @@ details.fg-advanced > summary .dim-sm { text-transform: none; letter-spacing: 0;
     .range-tabs button { min-height: 32px; min-width: 36px; }
     .icon-btn, .tbl-actions button { min-width: 36px; min-height: 36px; }
 }
+
+/* Blood tests page (experimental) */
+.labs-back { margin-bottom: 12px; }
+.labs-title { display: flex; align-items: center; gap: 8px; }
+.labs-title h1 { margin: 0; }
+.labs-why { margin: 6px 0 0; max-width: 62ch; line-height: 1.5; }
+.labs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
+.lab-card { min-width: 0; }
+.lab-card .lab-when { margin-top: 4px; }
+.lab-flag { font-size: 12.5px; margin-top: 6px; }
+.lab-lines { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.lab-est { font-size: 13px; color: var(--text-2); }
+.lab-marks { margin-top: 8px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-2); }
+.lab-mark { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.lab-mark-dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.lab-list { display: flex; flex-direction: column; }
+.lab-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+.lab-row:first-child { border-top: 0; }
+.lab-row-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lab-row-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 13.5px; }
+.lab-row-name { color: var(--text); font-weight: 500; }
+.lab-row-val { font-family: var(--font-mono); }
+.labs-chart { width: 100%; height: auto; display: block; margin-top: 10px; }
+.labs-chart .lc-grid { stroke: var(--border); stroke-width: 1; }
+.labs-chart .lc-axis { fill: var(--text-3); font-size: 10px; }
+.labs-chart .lc-ref { fill: var(--success); opacity: 0.05; }
+.labs-chart .lc-ref-edge { stroke: var(--success); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.5; }
+.labs-chart .lc-band { fill: var(--accent); opacity: 0.4; }
+.labs-chart .lc-mark { stroke-width: 1.5; stroke-dasharray: 4 3; opacity: 0.75; }
+.labs-chart .lc-dot { fill: var(--bg); stroke: var(--accent); stroke-width: 2; }
+.labs-chart .lc-dot.out { stroke: var(--warn); }

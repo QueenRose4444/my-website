@@ -459,11 +459,7 @@
             // a 3-slot/day plan empties a pack far faster than 1-per-interval
             const isPrn = D.isPRN(d.med);
             const freq = isPrn ? NaN : D.freqOf(d.med);
-            const slots = D.getScheduleSlots(d.med);
-            const dailyUse = isPrn ? 0
-                : (freq < 0.95 && slots.length >= 2)
-                    ? slots.reduce((a, sl) => a + (sl.dose != null ? sl.dose : d.targetDose || 0), 0)
-                    : (d.targetDose || 0) / Math.max(freq, 1 / 24);
+            const dailyUse = D.dailyAmount(d.med, d.targetDose);
             const remainingAmt = Math.max(0, footPen.capacity - footPen.used) * (footPen.dose || 0);
             const estDays = dailyUse > 0 ? remainingAmt / dailyUse
                 : Math.max(0, Math.ceil(footPen.capacity - footPen.used) - 1) * freq;
@@ -479,6 +475,28 @@
                 <div style="text-align:right">${rightCell}</div>
             </div>`;
         }
+
+        // What it costs, once a price is on a container: per dose and per month, and
+        // all the meds being taken together when more than one has a price.
+        // Every med is costed on the same dose: the one set for next time, else the
+        // latest dose actually logged (an estimated backfill is not a dose taken). The
+        // total is then exactly the sum of what each med's own line says.
+        const costDose = m => {
+            if (m.preferredNextDose != null) return m.preferredNextDose;
+            const last = window.Store.medDoses(m.id).find(x => !x.estimated);
+            return last ? last.dose : null;
+        };
+        const cost = D.medCost(d.med, d.containers, costDose(d.med));
+        const money = v => D.fmtMoney(v, d.s.settings);
+        const allMonthly = window.Store.activeMeds().map(m => {
+            const mc = D.medCost(m, window.Store.medContainers(m.id), costDose(m));
+            return mc && mc.perMonth != null ? mc.perMonth : null;
+        }).filter(v => v != null);
+        const costHtml = cost ? `<div class="supply-cost" data-cost>
+                <span class="k">Cost</span>
+                <span>${cost.free ? 'free' : `${money(cost.perDose)} a dose${cost.perMonth != null ? ` · about ${money(cost.perMonth)} a month` : ''}`}</span>
+                ${allMonthly.length >= 2 ? `<span class="dim-sm" data-cost-all>all meds: about ${money(allMonthly.reduce((a, b) => a + b, 0))} a month</span>` : ''}
+            </div>` : '';
 
         return `<div class="card container-card">
             <div class="card-head">
@@ -499,6 +517,7 @@
                 }).join('')}
             </div>` : `<div class="empty pad-sm"><div class="em-title">Nothing in supply</div><div class="em-sub">Add a ${cn === 'container' ? 'package' : cn} to start tracking</div></div>`}
             ${footHtml}
+            ${costHtml}
             <div class="btn-row">
                 <button class="btn grow" data-action="add-containers">${Icons.plus} Add to supply</button>
             </div>
@@ -1628,7 +1647,10 @@
                     <div class="card-title">Your medications</div>
                     <div class="meds-count">${live.length} medication${live.length === 1 ? '' : 's'} tracked${stopped.length ? ` · ${stopped.length} stopped` : ''}</div>
                 </div>
-                <button class="btn primary" data-action="add-med">${Icons.plus} Add medication</button>
+                <div class="btn-cluster">
+                    ${set.labsTrackingEnabled && window.LabsView ? `<button class="btn ghost" data-action="open-labs">${window.LabsView.flask} Blood tests</button>` : ''}
+                    <button class="btn primary" data-action="add-med">${Icons.plus} Add medication</button>
+                </div>
             </div>
             <div class="meds-grid">
                 ${live.map(medCard).join('')}

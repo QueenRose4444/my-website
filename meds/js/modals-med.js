@@ -28,6 +28,10 @@
             ? (ownedStrengths.length === 1 ? ownedStrengths[0] : Math.min.apply(null, med.doses))
             : (med.preferredNextDose != null ? med.preferredNextDose : (doseLog[0] ? doseLog[0].dose : med.doses[0]));
         const pkgContainers = med.pensPerPackage || 1;
+        // the last price paid, for a whole package, so a repeat purchase is one tap
+        const lastPriced = S.medContainers(med.id).filter(p => D.priceOf(p) != null)
+            .sort((a, b) => String(b.acquiredDate || '').localeCompare(String(a.acquiredDate || '')))[0];
+        const lastPackPrice = lastPriced ? Math.round(D.priceOf(lastPriced) * pkgContainers * 100) / 100 : null;
 
         openModal({
             title: 'Add to supply',
@@ -42,6 +46,10 @@
                 <div class="field-row">
                     <div class="field nomb"><label>Picked up on (backdating is fine)</label><input type="date" id="penAcquired" value="${todayYmd()}"></div>
                     <div class="field nomb"><label>Note (optional)</label><input id="penNote" placeholder="e.g. pharmacy / batch / refill #2"></div>
+                </div>
+                <div class="field">
+                    <label for="penPrice">Price paid for this package (optional, ${escapeHtml(S.state.settings.currency || 'AUD')}; 0 = free)</label>
+                    <input type="number" min="0" step="0.01" inputmode="decimal" id="penPrice" value="${lastPackPrice != null ? lastPackPrice : ''}" placeholder="for cost per dose and per month">
                 </div>
                 <div class="field">
                     <label for="penLeft">Already opened? How many ${med.type === 'pill' ? 'tablets' : 'doses'} are left in it (optional)</label>
@@ -95,6 +103,10 @@
                     const note = modal.querySelector('#penNote').value.trim();
                     const acquired = modal.querySelector('#penAcquired').value || null;
                     const gone = openedUse(cap);
+                    const priceRaw = /** @type {HTMLInputElement} */ (modal.querySelector('#penPrice')).value.trim();
+                    const pkgPrice = priceRaw === '' ? null : Math.max(0, parseFloat(priceRaw));
+                    // the package's price, shared between the containers in it
+                    const each = pkgPrice == null || !Number.isFinite(pkgPrice) ? null : Math.round(pkgPrice / count * 10000) / 10000;
                     Store().update(s => {
                         for (let i = 0; i < count; i++) {
                             s.pens.push({
@@ -103,6 +115,7 @@
                                 ...(i === 0 && gone ? { usedOffset: gone, openedDate: acquired } : { openedDate: null }),
                                 exhaustedDate: null, note,
                                 acquiredDate: acquired,
+                                ...(each != null ? { price: each } : {}),
                             });
                         }
                     });
@@ -153,6 +166,10 @@
                     <div class="field nomb"><label>Note</label>
                         <input id="epNote" value="${escapeHtml(raw.note || '')}" placeholder="optional"></div>
                 </div>
+                <div class="field">
+                    <label for="epPrice">Price of this ${escapeHtml(cn)} (optional, ${escapeHtml(S.state.settings.currency || 'AUD')}; 0 = free)</label>
+                    <input type="number" min="0" step="0.01" inputmode="decimal" id="epPrice" value="${D.priceOf(raw) != null ? D.priceOf(raw) : ''}" placeholder="not entered">
+                </div>
                 <div class="chip-grp" style="margin-top:4px">
                     <button class="chip ${markEmpty ? 'active' : ''}" id="epEmpty">Mark as empty / retired</button>
                 </div>
@@ -173,6 +190,7 @@
                     const opened = modal.querySelector('#epOpened').value || null;
                     const acquired = modal.querySelector('#epAcquired').value || null;
                     const note = modal.querySelector('#epNote').value.trim();
+                    const priceRaw = /** @type {HTMLInputElement} */ (modal.querySelector('#epPrice')).value.trim();
                     S.update(s => {
                         const p = s.pens.find(x => x.id === penId);
                         if (!p) return;
@@ -180,6 +198,8 @@
                         if (!isNaN(newCap) && newCap > 0) p.capacity = newCap;
                         p.openedDate = opened;
                         p.acquiredDate = acquired;
+                        if (priceRaw === '') delete p.price;
+                        else if (Number.isFinite(parseFloat(priceRaw))) p.price = Math.max(0, parseFloat(priceRaw));
                         p.note = note;
                         if (!isNaN(wantUsed)) {
                             // store the manual correction as an offset on top of

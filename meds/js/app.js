@@ -16,6 +16,8 @@
 
     const App = {
         page: 'dashboard',
+        // Where the Blood tests page's Back goes: it has no place in the nav.
+        labsFrom: 'dashboard',
 
         applyTheme() {
             const set = window.Store.state.settings;
@@ -30,6 +32,7 @@
         },
 
         setPage(page) {
+            if (page === 'labs' && this.page !== 'labs') this.labsFrom = this.page;
             this.page = page;
             window.Views.local.pickingNextDose = false;
             this.render();
@@ -40,6 +43,9 @@
             // With medications switched off, their pages leave the nav and cannot be shown.
             const medsOn = !window.Store || window.Store.state.settings.medsTrackingEnabled !== false;
             $$('[data-page="meds"], [data-page="calendar"]').forEach(b => { b.style.display = medsOn ? '' : 'none'; });
+            // The Blood tests page exists only while the feature is switched on. Checked
+            // first: the page it falls back to may itself be one that is switched off.
+            if (this.page === 'labs' && !(window.Store && window.Store.state.settings.labsTrackingEnabled && window.LabsView)) this.page = this.labsFrom || 'dashboard';
             if (!medsOn && (this.page === 'meds' || this.page === 'calendar')) this.page = 'dashboard';
             // nav active states
             $$('[data-page]').forEach(b => {
@@ -56,6 +62,7 @@
                 if (this.page === 'history') V.renderHistory(main);
                 else if (this.page === 'calendar') V.renderCalendar(main);
                 else if (this.page === 'meds') V.renderMeds(main);
+                else if (this.page === 'labs') window.LabsView.render(main);
                 else V.renderDashboard(main);
             };
             window.UI.keepFocus(main, redraw);
@@ -309,6 +316,32 @@
                 case 'delete-pain': {
                     if (await confirmModal('Delete this pain entry?', { danger: true, yesLabel: 'Delete' }))
                         S().deletePain(id);
+                    break;
+                }
+                case 'open-labs':
+                    App.setPage('labs');
+                    break;
+                case 'labs-back':
+                    App.setPage(App.labsFrom && App.labsFrom !== 'labs' ? App.labsFrom : 'dashboard');
+                    break;
+                case 'log-lab':
+                    M.logLab(null, { analyte: el.dataset.analyte, name: el.dataset.name });
+                    break;
+                case 'edit-lab': {
+                    const r = (S().state.labs || []).find(x => x.id === id);
+                    if (r) M.logLab(r);
+                    break;
+                }
+                case 'delete-lab': {
+                    const gone = (S().state.labs || []).find(x => x.id === id);
+                    if (gone && await confirmModal('Delete this blood test result?', { danger: true, yesLabel: 'Delete' })) {
+                        S().deleteLab(id);
+                        // Undo puts it back under a new id: the deletion has already been
+                        // recorded for sync, and a fresh entry cannot collide with it.
+                        const copy = JSON.parse(JSON.stringify(gone));
+                        delete copy.id;
+                        window.UI.toast('Result deleted', '', { actions: [{ label: 'Undo', act: () => S().saveLab(copy) }] });
+                    }
                     break;
                 }
                 case 'edit-weight': {
