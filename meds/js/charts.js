@@ -327,7 +327,10 @@
             const pan = panFor(wrap, rangeKey || String(range));
             const w = Math.max(280, wrap.clientWidth || 600);
             const h = wrap.clientHeight || 240;
-            const PAD = { t: plotTop(wrap, pan, 22), r: 14, b: 26, l: 46 };
+            // A legend sits over the top of the plot: room for its measured height (it
+            // wraps on a phone), so it never covers the axis label or "now".
+            const legendH = Number(wrap.dataset.legendH) || 0;
+            const PAD = { t: plotTop(wrap, pan, legendH ? Math.max(22, legendH + 24) : 22), r: 14, b: 26, l: 46 };
             const innerW = w - PAD.l - PAD.r, innerH = h - PAD.t - PAD.b;
 
             const now = Date.now();
@@ -531,8 +534,10 @@
                         fill="var(--text-2)" font-family="var(--font-mono)">${escapeHtml(label)}</text>`;
             }
 
-            // legend only when comparing meds
-            const legendHtml = series.length > 1
+            // legend only when comparing meds, and not when the levels table under the
+            // chart already names each one with its colour
+            const legendHtml = series.length > 1 && opts.hideLegend ? ''
+                : series.length > 1
                 ? `<div class="ml-legend">${series.map(sr => `<span><span class="ml-dot" style="background:${sr.color}"></span>${escapeHtml(sr.name)}</span>`).join('')}</div>`
                 : threshold != null
                 // In words, not by swatch alone. "Shaded" and "hatched" mean nothing
@@ -559,6 +564,15 @@
                         ${series.map((sr, si) => `<circle class="hv-dot" data-si="${si}" r="4" fill="var(--bg)" stroke="${sr.color}" stroke-width="2"/>`).join('')}
                     </g>
                 </svg>${legendHtml}`;
+            // measured once drawn: a different height than the room left for it redraws once
+            const lg = /** @type {HTMLElement|null} */ (wrap.querySelector('.ml-legend'));
+            const lh = lg ? Math.ceil(lg.offsetHeight) : 0;
+            if (Math.abs(lh - legendH) > 1 && wrap.dataset.legendRetry !== '1') {
+                wrap.dataset.legendH = String(lh);
+                wrap.dataset.legendRetry = '1';
+                try { render(); } finally { delete wrap.dataset.legendRetry; }
+                return;
+            }
             const panInfo = { state: pan, max: panMax, windowMs, msPerPx: totalMs / Math.max(1, innerW * ((wrap.getBoundingClientRect().width || w) / w)), render };
             wrap.insertAdjacentHTML('beforeend', panControlHtml(panInfo));
             setPan(wrap, panInfo);

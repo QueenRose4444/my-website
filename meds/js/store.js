@@ -23,7 +23,7 @@
     const DEVICE_KEY = `${APP_NAME}_${ENVIRONMENT}_device`;
     const DEVICE_KEYS = ['theme', 'accent', 'textScale', 'dashAll', 'chartOrder',
         'showMedLevel', 'showWeight', 'showCalendar', 'showStats',
-        'medRange', 'medProjection', 'medLevelScope', 'medSubstances', 'medYDensity', 'medYFit', 'medShowDots', 'medShowExpected', 'medChartHeight', 'weightRange', 'historyPageSize',
+        'medRange', 'medProjection', 'medLevelScope', 'medSubstances', 'medYDensity', 'medYFit', 'medShowDots', 'medShowExpected', 'medShowSummary', 'medChartOpts', 'medChartHeight', 'weightRange', 'historyPageSize',
         'pushEnabled']; // push subscriptions are per-browser, so the toggle is too
 
     // Settings the sync fingerprint ignores. Two lists, deliberately:
@@ -161,6 +161,10 @@
         // the doses the schedule says are coming, drawn dashed past now. Off: the line
         // past now is only how the doses already taken wear off
         medShowExpected: false,
+        // the per-med table under the level chart: now, est. peak, est. low
+        medShowSummary: true,
+        // the chart's look (height, axis, what is drawn) folded behind "Options"
+        medChartOpts: false,
         medChartHeight: 'm',
         weightRange: 'm',
         historyPageSize: 20,  // rows per page on the History tables

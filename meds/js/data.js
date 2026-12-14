@@ -3061,15 +3061,20 @@
             }).length;
             return near / recent.length;
         };
-        // Due now = predicted within the next hour, or already late.
+        // When the next dose is due: overdue ones are in the past, so they come first.
+        // None for an as-needed med or one with nothing logged.
         const dueAt = (m) => {
+            if (isPRN(m)) return null;
             const nd = predictNextDose(m, withSkips(byMed.get(m.id), skips, m.id), settings || {});
             if (!nd) return null;
             const ts = new Date(nd.date).getTime();
-            return ts <= t + 3600000 ? ts : null;
+            return Number.isFinite(ts) ? ts : null;
         };
         const name = (m) => String(m.name || '').toLowerCase();
         const smartKey = new Map(list.map(m => [m.id, { due: dueAt(m), time: atThisTime(m), n: count(m) }]));
+        // Smart: next to take first (overdue, then the soonest), then the meds with no
+        // next dose (as-needed) by what is usually taken at this time of day, then by
+        // how often.
         const smart = (a, b) => {
             const A = smartKey.get(a.id), B = smartKey.get(b.id);
             if ((A.due != null) !== (B.due != null)) return A.due != null ? -1 : 1;

@@ -315,6 +315,41 @@
     // ------------------------------------------------
     // Log mini-menu — the centre button on the mobile bar
     // ------------------------------------------------
+    /** The dose "Log now" logs: the scheduled one, else the last one taken. */
+    function usualDose(med, nd) {
+        if (nd && Number(nd.dose) > 0) return Number(nd.dose);
+        const last = Store().medDoses(med.id).find(x => !x.estimated && Number(x.dose) > 0);
+        return last ? Number(last.dose) : null;
+    }
+
+    /**
+     * Log a med's usual dose at this moment, with no form. A dose that is due (or
+     * coming up) goes through the Due now list, so its reminder is answered too.
+     * @returns {boolean} false when it was not logged: a minimum gap or a daily limit
+     *   says not yet, or a dose was just logged; the caller opens the form, which says why
+     */
+    function logNow(medId) {
+        const S = Store(), st = S.state;
+        const med = st.meds.find(m => m.id === medId);
+        if (!med) return false;
+        const now = Date.now();
+        const nd = D.predictNextDose(med, S.scheduleDoses(med.id), st.settings);
+        const dose = usualDose(med, nd);
+        if (dose == null) return false;
+        const allMeds = st.meds.concat(st.trashedMeds || []);
+        if (D.nextAllowedDose(med, S.medDoses(med.id), allMeds, st.shots, dose, now)) return false;
+        let done = null;
+        if (window.DueNow.items(now).some(x => x.med.id === medId)) done = window.DueNow.take(medId, 'now');
+        if (!done && S.logDoseFromNotification({ medId, dose, at: now })) {
+            const shot = st.shots.find(x => x.medId === medId && x.timestamp === now);
+            done = shot ? { id: shot.id, at: now } : null;
+        }
+        if (!done) return false;
+        toast(`${med.name} logged at ${D.fmtTimeStr(D.hm(new Date(done.at)), st.settings)}`, '',
+            { actions: [{ label: 'Undo', act: () => { Store().deleteDose(done.id); window.DueNow.refresh(); } }] });
+        return true;
+    }
+
     function logSheet() {
         const S = Store();
         const set = S.state.settings;
@@ -336,11 +371,22 @@
             const sub = !nd ? (D.isPRN(m) && S.medDoses(m.id).length ? 'when needed' : 'no doses yet')
                 : late ? 'overdue'
                 : `next ${D.slotLabel(nd, set)} ${D.dayLabel(nd.date).toLowerCase()} · ${D.fmtDoseCount(m, nd.dose, S.state.pens)}`;
-            return `<button class="sheet-row" data-sheet-med="${escapeHtml(m.id)}">
-                <span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>
-                <span class="sheet-main">Log dose — ${escapeHtml(m.name)}</span>
-                <span class="sheet-sub ${late ? 'txt-danger' : ''}">${escapeHtml(sub)}</span>
-            </button>`;
+            // "Log now": the usual dose at the moment of the press, no form. Offered
+            // only when there is a usual dose to log.
+            const nowDose = usualDose(m, nd);
+            const id = escapeHtml(m.id);
+            return `<div class="sheet-row has-now" data-sheet-row="${id}">
+                <button type="button" class="sheet-open" data-sheet-med="${id}" title="Open the full form">
+                    <span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>
+                    <span class="sheet-text">
+                        <span class="sheet-main">${escapeHtml(m.name)}</span>
+                        <span class="sheet-sub ${late ? 'txt-danger' : ''}">${escapeHtml(sub)}</span>
+                    </span>
+                </button>
+                ${nowDose != null ? `<button type="button" class="btn small primary sheet-now" data-sheet-now="${id}"
+                    title="Logs ${escapeHtml(D.fmtDoseCount(m, nowDose, S.state.pens))} at the time you press"
+                    aria-label="Log ${escapeHtml(D.fmtDoseCount(m, nowDose, S.state.pens))} of ${escapeHtml(m.name)} now">Log now</button>` : ''}
+            </div>`;
         }).join('');
         openModal({
             title: 'Log…',
@@ -374,6 +420,25 @@
                     // a name in the Due now list opens the full form (due-now.js does
                     // that); this sheet only has to get out of its way
                     if (e.target.closest('[data-due="open"]')) { close(); return; }
+                    const nowBtn = /** @type {HTMLElement|null} */ (e.target.closest('[data-sheet-now]'));
+                    if (nowBtn) {
+                        const id = nowBtn.dataset.sheetNow;
+                        if (logNow(id)) {
+                            const row = modal.querySelector(`[data-sheet-row="${CSS.escape(id)}"]`);
+                            if (row) {
+                                const sub = row.querySelector('.sheet-sub');
+                                if (sub) { sub.textContent = 'logged just now'; sub.classList.remove('txt-danger'); }
+                                nowBtn.remove();
+                            }
+                            window.DueNow.refresh();
+                        } else {
+                            // not allowed yet, or a dose is already there: the form explains
+                            Store().update(st => { st.activeMedId = id; }, { silent: true });
+                            close();
+                            logDose();
+                        }
+                        return;
+                    }
                     const medBtn = e.target.closest('[data-sheet-med]');
                     if (medBtn) {
                         const id = medBtn.dataset.sheetMed;

@@ -276,6 +276,8 @@
  * @property {string} [accent]          DEVICE_KEY
  * @property {boolean} [dashAll]        DEVICE_KEY
  * @property {string} [medRange]        DEVICE_KEY
+ * @property {boolean} [medChartOpts] the med chart's Options rows are open; DEVICE_KEY, closed by default
+ * @property {boolean} [medShowSummary] the per-med levels table under the med chart; DEVICE_KEY, on by default
  * @property {boolean} [medShowExpected] draw the expected (scheduled, not logged) doses past now, dashed; DEVICE_KEY, off by default
  * @property {string} [weightRange]     DEVICE_KEY
  * @property {boolean} [pushEnabled]    DEVICE_KEY — a push subscription belongs to a

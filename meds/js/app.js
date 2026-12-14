@@ -209,6 +209,12 @@
                 case 'med-dots':
                     S().update(s => { s.settings.medShowDots = s.settings.medShowDots === false; });
                     break;
+                case 'med-opts':
+                    S().update(s => { s.settings.medChartOpts = !s.settings.medChartOpts; });
+                    break;
+                case 'med-summary':
+                    S().update(s => { s.settings.medShowSummary = s.settings.medShowSummary === false; });
+                    break;
                 case 'med-expected':
                     S().update(s => { s.settings.medShowExpected = s.settings.medShowExpected !== true; });
                     break;

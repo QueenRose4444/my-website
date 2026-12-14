@@ -120,6 +120,45 @@
         return `${new Date(ts).toLocaleDateString('en', { weekday: 'short' })} ${t}`;
     }
 
+    /**
+     * Under the level chart: each med it draws, in its own unit. The chart can only put
+     * different units on one axis as "% of each peak", so the numbers live here: the
+     * dose taken, the level now, and the estimated peak and low until the next dose
+     * (the same figures as the next-dose card).
+     * @param {Med[]} meds the meds the chart is drawing
+     */
+    function levelSummaryHtml(meds, set) {
+        const Store = window.Store;
+        const rows = meds.filter(m => D.hasPharmacokinetics(m)).map(m => {
+            const log = Store.medDoses(m.id);
+            if (!log.length) return '';
+            const stopped = !!m.stoppedAt;
+            const nd = stopped ? null : D.predictNextDose(m, Store.scheduleDoses(m.id), set);
+            const now = D.medLevelAt(log, m, Date.now());
+            // A next dose already due: "until the next dose" is over, so there is no peak
+            // or low ahead to show, only the level now (the same three numbers otherwise).
+            const ndTs = nd ? new Date(nd.date).getTime() : null;
+            const overdue = ndTs != null && ndTs <= Date.now();
+            const ext = stopped || overdue ? null : D.levelExtremes(log, m, ndTs);
+            const unit = escapeHtml(m.unit || '');
+            const last = log.find(x => !x.estimated) || log[0];
+            const doseTxt = last ? D.fmtDoseCount(m, last.dose, Store.state.pens) : '';
+            const how = stopped ? 'stopped' : D.isPRN(m) ? 'when needed' : D.fmtFreq(D.freqOf(m));
+            const cell = (k, v, sub) => `<div class="lvl-cell"><div class="k">${k}</div>
+                <div class="v tabular-mono">${v == null ? '<span class="dim">—</span>' : `${D.fmtAmount(v)} <span class="dim-sm">${unit}</span>`}</div>
+                ${sub ? `<div class="vsub">${sub}</div>` : ''}</div>`;
+            return `<div class="lvl-row" data-lvl-med="${escapeHtml(m.id)}">
+                <div class="lvl-name"><span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>
+                    <span><span class="lvl-title">${escapeHtml(m.name)}</span>
+                    <span class="vsub">${escapeHtml([doseTxt, how].filter(Boolean).join(' · '))}</span></span></div>
+                ${cell('Now', now)}
+                ${cell('Est. peak', ext ? ext.peak.v : null, ext ? '@ ' + atText(ext.peak.ts, set) : overdue ? 'next dose due' : '')}
+                ${cell('Est. low', ext ? ext.low.v : null, ext ? '@ ' + atText(ext.low.ts, set) : overdue ? 'next dose due' : '')}
+            </div>`;
+        }).filter(Boolean);
+        return rows.length ? `<div class="lvl-summary" data-lvl-summary>${rows.join('')}</div>` : '';
+    }
+
     function medSwitcherHtml(d, allowAll) {
         // Meds being taken, plus the selected one even if it is stopped — otherwise
         // choosing a stopped med from the meds page would leave the switcher with nothing
@@ -822,6 +861,12 @@
         const scopedSingle = scopedMeds.length === 1 ? scopedMeds[0] : null;
         const density = set.medYDensity || 'auto';
         const hasCustomStep = !!(scopedSingle && scopedSingle.graphStep > 0);
+        // The look of the chart (height, axis, what is drawn), folded away behind one
+        // chip at the end of the scope chips: on a phone those rows took more room than
+        // the chart itself.
+        const optsBtn = `<button type="button" class="chip sm chart-opts-btn ${set.medChartOpts ? 'active' : ''}" data-action="med-opts"
+            aria-expanded="${!!set.medChartOpts}" title="Chart height, axis spacing, and what is drawn">Options ${set.medChartOpts ? '▴' : '▾'}</button>`;
+        const hasScopeGroup = multiMed || subChips.length > 0;
         const scopeChips = `
             <div class="chart-scope-row">
                 ${multiMed ? `<div class="chip-grp chart-scope">
@@ -830,12 +875,15 @@
                     ${groupCats.map(cat => `<button class="chip sm ${scope === 'cat:' + cat ? 'active' : ''}" data-action="med-scope" data-id="cat:${escapeHtml(cat)}">${escapeHtml(cat)}</button>`).join('')}
                     ${d.s.meds.map(m => `<button class="chip sm ${scope === m.id ? 'active' : ''}" data-action="med-scope" data-id="${escapeHtml(m.id)}"><span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>${escapeHtml(m.name)}</button>`).join('')}
                     ${subChips.map(subChipHtml).join('')}
+                    ${optsBtn}
                 </div>` : subChips.length ? `<div class="chip-grp chart-scope">
                     <button class="chip sm ${!chosenSubs.length ? 'active' : ''}" data-action="med-scope" data-id="all">By product</button>
                     ${subChips.map(subChipHtml).join('')}
+                    ${optsBtn}
                 </div>` : '<span></span>'}
                 <div class="yaxis-groups">
-                    <div class="chip-grp chart-scope yaxis-ctl" title="How tall the chart is — taller = steeper, more dramatic peaks">
+                    ${hasScopeGroup ? '' : optsBtn}
+                    ${set.medChartOpts ? `<div class="chip-grp chart-scope yaxis-ctl" title="How tall the chart is — taller = steeper, more dramatic peaks">
                         <span class="yaxis-label">Peaks</span>
                         ${[['s', 'S'], ['m', 'M'], ['l', 'L'], ['xl', 'XL']].map(([k, l]) =>
                             `<button class="chip sm ${(set.medChartHeight || 'm') === k ? 'active' : ''}" data-action="med-height" data-val="${k}">${l}</button>`).join('')}
@@ -846,12 +894,16 @@
                         <button class="chip sm ${!hasCustomStep && density === 'fine' ? 'active' : ''}" data-action="med-ydensity" data-val="fine">Fine</button>
                         <button class="chip sm ${!hasCustomStep && density === 'coarse' ? 'active' : ''}" data-action="med-ydensity" data-val="coarse">Coarse</button>
                         <button class="chip sm ${set.medYFit ? 'active' : ''}" data-action="med-yfit" title="Start the axis just below your lowest level instead of at 0 — same breathing room below the dips as above the peaks">Fit</button>
-                        <button class="chip sm ${set.medShowDots !== false ? 'active' : ''}" data-action="med-dots" title="Dots along the bottom mark each logged dose">Dots</button>
-                        <button class="chip sm ${set.medShowExpected === true ? 'active' : ''}" data-action="med-expected" aria-pressed="${set.medShowExpected === true}" title="Also draw the doses your schedule says are coming, dashed. Off: past now the line only shows how the doses already taken wear off">Expected doses</button>
                         ${scopedSingle ? `<input class="ystep-input ${hasCustomStep ? 'active' : ''}" type="number" min="0" step="0.1" inputmode="decimal"
                             placeholder="step ${escapeHtml(scopedSingle.unit)}" value="${hasCustomStep ? scopedSingle.graphStep : ''}"
                             data-ystep data-id="${escapeHtml(scopedSingle.id)}" title="Exact spacing, e.g. 2 → 0/2/4/6 ${escapeHtml(scopedSingle.unit)}">` : ''}
                     </div>
+                    <div class="chip-grp chart-scope yaxis-ctl">
+                        <span class="yaxis-label">Show</span>
+                        <button class="chip sm ${set.medShowDots !== false ? 'active' : ''}" data-action="med-dots" title="Dots along the bottom mark each logged dose">Dots</button>
+                        <button class="chip sm ${set.medShowSummary !== false ? 'active' : ''}" data-action="med-summary" aria-pressed="${set.medShowSummary !== false}" title="Under the chart: each med's level now, estimated peak and low, in its own unit">Levels</button>
+                        <button class="chip sm ${set.medShowExpected === true ? 'active' : ''}" data-action="med-expected" aria-pressed="${set.medShowExpected === true}" title="Also draw the doses your schedule says are coming, dashed. Off: past now the line only shows how the doses already taken wear off">Expected doses</button>
+                    </div>` : ''}
                 </div>
             </div>`;
 
@@ -920,6 +972,7 @@
                 </div>
                 ${scopeChips}
                 <div class="chart-wrap" id="medLevelChart" style="height:${{ s: 220, m: 300, l: 400, xl: 520 }[set.medChartHeight || 'm'] || 300}px"></div>
+                ${set.medShowSummary !== false ? levelSummaryHtml(scopedMeds, set) : ''}
             </div>` : '';
 
         const weightSection = showWeight && set.showWeight ? `
@@ -1053,6 +1106,8 @@
                 density: set.medYDensity || 'auto',
                 fitMin: !!set.medYFit,
                 showDots: set.medShowDots !== false,
+                // the levels table under the chart names each med with its colour
+                hideLegend: set.medShowSummary !== false && scopedMeds.length > 0,
                 settings: set,
                 emptyText: !subSeriesChips.length && !scopedMeds.length
                     ? ['Nothing being taken here', 'Pick All to see stopped meds'] : null,

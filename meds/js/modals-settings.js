@@ -425,7 +425,7 @@
                     ${set.medsTrackingEnabled === false ? '<div class="dim-sm">Off: the medication pages and reminders are hidden. Nothing you logged is deleted.</div>' : ''}
                     <div class="setting-row"><span class="sr-sub">When picking a med</span>
                         <div class="chip-grp">${chip('medPickerOrder', 'smart', 'Smart', set.medPickerOrder || 'smart')}${chip('medPickerOrder', 'most', 'Most taken', set.medPickerOrder)}${chip('medPickerOrder', 'time', 'Time of day', set.medPickerOrder)}${chip('medPickerOrder', 'az', 'A-Z', set.medPickerOrder)}${chip('medPickerOrder', 'custom', 'My order', set.medPickerOrder)}</div></div>
-                    <div class="dim-sm">${(set.medPickerOrder || 'smart') === 'smart' ? 'Due now first, then what you usually take at this time of day, then what you take most.' : ''}</div>
+                    <div class="dim-sm">${(set.medPickerOrder || 'smart') === 'smart' ? 'Next to take first (overdue, then the soonest), then as-needed meds by what you usually take at this time of day.' : ''}</div>
                     ${set.medPickerOrder === 'custom' ? `<div class="order-list">${D.orderMedsForPicker(S.state.meds, S.state.shots, set, undefined, S.state.skips).map((m, i, all) => `
                         <div class="order-row"><span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span><span class="order-name">${escapeHtml(m.name)}</span>
                             <button class="icon-btn" data-order-move="${escapeHtml(m.id)}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${Icons.arrowUp}</button>

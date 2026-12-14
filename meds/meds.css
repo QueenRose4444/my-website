@@ -1684,6 +1684,30 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
 .sheet-row:active { background: var(--surface-2); }
 .sheet-row .sheet-main { font-weight: 500; }
 .sheet-row .sheet-sub { margin-left: auto; font-size: 11.5px; color: var(--text-3); font-family: var(--font-mono); }
+/* under the level chart: each drawn med in its own unit */
+.lvl-summary { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
+.lvl-row { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; padding: 8px 2px; }
+.lvl-row + .lvl-row { border-top: 1px dashed var(--border); }
+.lvl-name { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+.lvl-name .ml-dot { margin-top: 5px; flex: none; }
+.lvl-name > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.lvl-title { font-weight: 500; overflow-wrap: anywhere; }
+.lvl-cell .k { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.lvl-cell .v { font-size: 14px; }
+.lvl-summary .vsub { display: block; font-size: 11.5px; color: var(--text-3); font-family: var(--font-mono); margin-top: 2px; }
+@media (max-width: 520px) {
+    .lvl-row { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 6px; }
+    .lvl-name { grid-column: 1 / -1; }
+}
+
+/* a med row: the name opens the form, "Log now" logs the usual dose at once */
+.sheet-row.has-now { padding: 0; gap: 0; }
+.sheet-row.has-now .sheet-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+    background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 10px; }
+.sheet-row.has-now .sheet-open:active { background: var(--surface-2); }
+.sheet-row.has-now .sheet-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sheet-row.has-now .sheet-sub { margin-left: 0; }
+.sheet-row.has-now .sheet-now { margin-right: 12px; flex: none; min-height: 40px; }
 .sheet-row .qicon.sm { width: 28px; height: 28px; border-radius: 7px; background: var(--accent-soft); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; }
 
 /* live stats strip on med cards */
