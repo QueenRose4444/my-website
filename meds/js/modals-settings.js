@@ -298,7 +298,10 @@
                         <div class="chip-grp">
                             <button class="chip" data-act="change-pass">Change password</button>
                             <button class="chip" data-act="logout">Log out</button>
-                        </div>` : `
+                            <button class="chip danger" data-act="delete-meds-data">Delete meds data</button>
+                            <button class="chip danger" data-act="delete-account">Delete account</button>
+                        </div>
+                        <div class="sr-sub" style="margin-top:6px"><a href="https://rosestuffs.org/account/" target="_blank" rel="noopener">Manage account &amp; data on rosestuffs.org/account/</a></div>` : `
                         <div class="sr-sub" style="margin-bottom:8px">Not signed in — data only lives in this browser.</div>
                         <div class="chip-grp">
                             <button class="chip" data-act="login">Log in</button>
@@ -518,7 +521,7 @@
                     <div class="sr-label">Notifications</div>
                     ${!(window.Push && window.Push.supported()) ? `
                         <div class="sr-sub">This browser can't do push notifications.${/iPhone|iPad/.test(navigator.userAgent) ? ' On iPhone/iPad: add the site to your Home Screen first (iOS 16.4+), then check again.' : ''}</div>`
-                    : !loggedIn ? `
+                    : (!loggedIn && !(window.Push.isNative && window.Push.isNative())) ? `
                         <div class="sr-sub">Sign in to get dose & supply reminders on this device.</div>`
                     : `
                         <div class="setting-row"><span class="sr-sub">Dose & supply reminders (this device)</span>
@@ -526,7 +529,7 @@
                         <div class="setting-row"><span class="sr-sub">Supply alert when ≤ this many days left</span>
                             <input class="setting-input" style="width:70px" type="number" min="0" step="0.5" data-num="supplyAlertDays" value="${set.supplyAlertDays != null ? set.supplyAlertDays : 1}"></div>
                         ${set.pushEnabled ? `<div class="chip-grp" style="margin-top:6px"><button class="chip" data-act="push-test">Send test notification</button></div>` : ''}`}
-                    ${loggedIn && window.Push ? (() => {
+                    ${(loggedIn || (window.Push && window.Push.isNative && window.Push.isNative())) && window.Push ? (() => {
                             // What a dose reminder offers. Saved with the account, so every
                             // device of this person gets the same buttons; shown even on a
                             // browser that cannot do push, since the phone may be the one
@@ -731,6 +734,8 @@
             act('[data-act="register"]', () => { close(); M().authModal('register'); });
             act('[data-act="change-pass"]', () => { close(); M().changePasswordModal(); });
             act('[data-act="logout"]', () => { S.auth.logout(); close(); });
+            act('[data-act="delete-meds-data"]', () => { close(); M().deleteMedsDataModal(); });
+            act('[data-act="delete-account"]', () => { close(); M().deleteAccountModal(); });
             act('[data-act="push-toggle"]', async () => {
                 try {
                     if (S.state.settings.pushEnabled) {

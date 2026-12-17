@@ -1672,6 +1672,8 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
 
 /* log mini-menu rows */
 .sheet-rows { display: flex; flex-direction: column; gap: 8px; }
+.sheet-sec-label { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); margin: 14px 2px 6px; }
+.sheet-sec-label:first-child { margin-top: 2px; }
 .sheet-row {
     display: flex; align-items: center; gap: 12px;
     padding: 14px;

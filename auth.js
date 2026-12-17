@@ -227,6 +227,9 @@
 
   function siteEnvironment() {
     try {
+      if (global.__MEDS_APP_ENV__ === 'live' || global.__MEDS_APP_ENV__ === 'wip') {
+        return global.__MEDS_APP_ENV__;
+      }
       var host = String((global.location && global.location.hostname) || '').toLowerCase();
       return LIVE_HOSTS.indexOf(host) !== -1 ? 'live' : 'wip';
     } catch (e) {
@@ -743,6 +746,64 @@
     global.dispatchEvent(new CustomEvent('auth:logout', {
       detail: { lastUser: loggedOutUser, message: message || null },
     }));
+  };
+
+  /** Lists apps with saved data under this account. */
+  AuthManagerWip.prototype.listApps = async function () {
+    var response = await this.fetchWithAuth(this.config.baseUrl + '/api/account/apps', {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    var data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Failed to load account apps');
+    return data;
+  };
+
+  /** Permanently deletes one app's synced data and server change history. */
+  AuthManagerWip.prototype.deleteAppData = async function (appName) {
+    var url = this.config.baseUrl + '/api/data/' + encodeURIComponent(appName);
+    var response = await this.fetchWithAuth(url, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    var data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Failed to delete app data');
+    return data;
+  };
+
+  /** Permanently deletes the entire account and all app data after password re-verification. */
+  AuthManagerWip.prototype.deleteAccount = async function (password) {
+    if (!this.isLoggedIn()) throw new Error('You must be signed in to delete your account.');
+    var username = this.currentUser && this.currentUser.username;
+    if (!username) throw new Error('Account username unavailable; reload and try again.');
+
+    var pre = await this._prelogin(username);
+    var payload;
+    if (pre.scheme === 'legacy') {
+      payload = { password: password };
+    } else {
+      var authSecret = await deriveAuthSecret(password, pre.salt, pre.kdf);
+      payload = { authSecret: authSecret };
+    }
+
+    var response = await this.fetchWithAuth(this.config.baseUrl + '/api/auth/account', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    var data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Failed to delete account');
+
+    var deletedUser = this.currentUser;
+    this.authToken = null;
+    this.refreshToken = null;
+    this.currentUser = null;
+    localStorage.removeItem(this.authStoragePrefix + 'authToken');
+    localStorage.removeItem(this.authStoragePrefix + 'refreshToken');
+    global.dispatchEvent(new CustomEvent('auth:logout', {
+      detail: { lastUser: deletedUser, message: 'Account deleted' },
+    }));
+    return data;
   };
 
   AuthManagerWip.prototype.isLoggedIn = function () { return !!this.refreshToken; };

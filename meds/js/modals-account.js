@@ -236,7 +236,108 @@
         });
     }
 
+    function triggerBackupDownload() {
+        const S = Store();
+        const blob = new Blob([S.exportJson()], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `med-tracker-backup-${D.ymd(new Date())}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        toast('Backup downloaded');
+    }
+
+    async function clearPushAccount(appName) {
+        const S = Store();
+        if (!window.Push || !window.Push.BACKEND || !S.auth) return;
+        const q = appName ? `?app=${encodeURIComponent(appName)}` : '';
+        try {
+            await S.auth.fetchWithAuth(`${window.Push.BACKEND}/api/push/account${q}`, { method: 'DELETE' });
+        } catch (e) { /* best-effort cleanup */ }
+    }
+
+    function deleteMedsDataModal() {
+        openModal({
+            title: 'Delete meds data',
+            sub: 'Removes your synced Medication & Weight Tracker data, change history, and reminders.',
+            bodyHtml: `
+                <div class="callout-warn" style="margin-bottom:12px">
+                    This permanently deletes your synced meds data and server history for this app.
+                    Your RoseStuffs account and data from other pages stay intact. This cannot be undone.
+                </div>
+                <div style="margin-bottom:10px">
+                    <button type="button" class="btn small" data-act="backup">Download backup first</button>
+                </div>
+                <div class="error-text" id="delMedErr"></div>`,
+            footHtml: `
+                <button class="btn ghost" data-act="cancel">Cancel</button>
+                <button class="btn danger" data-act="go">Delete meds data</button>`,
+            onMount(modal, close) {
+                const err = modal.querySelector('#delMedErr');
+                modal.querySelector('[data-act="cancel"]').addEventListener('click', close);
+                modal.querySelector('[data-act="backup"]').addEventListener('click', triggerBackupDownload);
+                modal.querySelector('[data-act="go"]').addEventListener('click', async () => {
+                    err.textContent = '';
+                    try {
+                        await clearPushAccount('med-tracker-v2');
+                        await Store().auth.deleteAppData('med-tracker-v2');
+                        Store().reset();
+                        toast('Synced meds data deleted');
+                        close();
+                    } catch (e) { err.textContent = e.message; }
+                });
+            },
+        });
+    }
+
+    function deleteAccountModal() {
+        openModal({
+            title: 'Delete entire account',
+            sub: 'Permanently deletes your RoseStuffs account and all synced data across every page.',
+            bodyHtml: `
+                <div class="callout-warn" style="margin-bottom:12px">
+                    This permanently deletes your account, sign-in sessions, change history, reminders,
+                    and synced data across <strong>all</strong> rosestuffs.org apps. It cannot be undone.
+                </div>
+                <div class="dim-sm" id="delAcctApps" style="margin-bottom:10px">Checking saved apps…</div>
+                <div style="margin-bottom:12px">
+                    <button type="button" class="btn small" data-act="backup">Download meds backup first</button>
+                </div>
+                <div class="field"><label>Confirm your password</label><input id="delAcctPass" type="password" autocomplete="current-password"></div>
+                <div class="error-text" id="delAcctErr"></div>`,
+            footHtml: `
+                <button class="btn ghost" data-act="cancel">Cancel</button>
+                <button class="btn danger" data-act="go">Delete entire account</button>`,
+            onMount(modal, close) {
+                const err = modal.querySelector('#delAcctErr');
+                const appsEl = modal.querySelector('#delAcctApps');
+                Store().auth.listApps().then(res => {
+                    const names = (res && res.apps || []).map(a => a.appName);
+                    appsEl.textContent = names.length
+                        ? `Apps with saved data on this account: ${names.join(', ')}`
+                        : 'No synced app data found on this account.';
+                }).catch(() => { appsEl.textContent = ''; });
+                modal.querySelector('[data-act="cancel"]').addEventListener('click', close);
+                modal.querySelector('[data-act="backup"]').addEventListener('click', triggerBackupDownload);
+                modal.querySelector('[data-act="go"]').addEventListener('click', async () => {
+                    err.textContent = '';
+                    const pass = modal.querySelector('#delAcctPass').value;
+                    if (!pass) { err.textContent = 'Enter your password to confirm.'; return; }
+                    try {
+                        await clearPushAccount(null);
+                        await Store().auth.deleteAccount(pass);
+                        Store().reset();
+                        toast('Account and all synced data deleted');
+                        close();
+                    } catch (e) { err.textContent = e.message; }
+                });
+            },
+        });
+    }
+
     // Each file adds to the shared namespace rather than replacing it, so app.js can
     // keep one reference and the load order below stops mattering.
-    Object.assign(window.Modals = window.Modals || {}, { authModal, changePasswordModal, syncItemConflicts });
+    Object.assign(window.Modals = window.Modals || {}, {
+        authModal, changePasswordModal, deleteMedsDataModal, deleteAccountModal, syncItemConflicts,
+    });
 })();

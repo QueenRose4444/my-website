@@ -1,0 +1,333 @@
+﻿<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <link rel="icon" type="image/png" href="/images/favicon-96x96.png" sizes="96x96" />
+    <link rel="icon" type="image/svg+xml" href="/images/favicon.svg" />
+    <link rel="shortcut icon" href="/images/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="RoseStuffs" />
+    <link rel="manifest" href="/images/site.webmanifest" />
+
+    <title>Account &amp; Data Management - RoseStuffs</title>
+    <meta name="description"
+        content="Manage your RoseStuffs account, download backups of your synced app data, delete data for an individual app, or permanently delete your entire account." />
+    <meta name="theme-color" content="#08090b" />
+    <link rel="canonical" href="https://rosestuffs.org/account/" />
+
+    <!--
+      Deliberately indexable on master: serves as the public account & data deletion
+      page linked from Google Play listings and privacy policies.
+    -->
+    <link rel="stylesheet" href="/shared/tokens.css" />
+    <style>
+        body {
+            margin: 0;
+            background: var(--bg, #08090b);
+            color: var(--text, #e7e9ee);
+            font-family: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+            line-height: 1.6;
+            -webkit-text-size-adjust: 100%;
+        }
+
+        .wrap {
+            max-width: 44rem;
+            margin: 0 auto;
+            padding: 2.5rem 1.25rem 5rem;
+        }
+
+        a { color: var(--accent, #ff4f9a); }
+        h1 { font-size: clamp(1.75rem, 5vw, 2.35rem); line-height: 1.15; margin: 0 0 .5rem; }
+        h2 { font-size: 1.15rem; margin: 2rem 0 .6rem; }
+        .sub { color: var(--text-2, #aeb2bd); margin: 0 0 1.5rem; }
+        .dim { color: var(--text-3, #8b909b); font-size: .9rem; }
+
+        .card {
+            background: var(--surface, #111318);
+            border: 1px solid var(--border, #262932);
+            border-radius: 12px;
+            padding: 1.25rem;
+            margin: 1rem 0;
+        }
+
+        .warn {
+            border-left: 3px solid #f06277;
+            background: rgba(240, 98, 119, 0.08);
+            padding: .8rem 1rem;
+            border-radius: 0 10px 10px 0;
+            margin: .9rem 0;
+            font-size: .95rem;
+        }
+
+        .field { margin: .75rem 0; }
+        .field label { display: block; font-size: .85rem; color: var(--text-2, #aeb2bd); margin-bottom: .3rem; }
+        .field input {
+            width: 100%; box-sizing: border-box;
+            background: var(--bg, #08090b); color: var(--text, #e7e9ee);
+            border: 1px solid var(--border, #262932); border-radius: 8px;
+            padding: .65rem .8rem; font-size: 1rem;
+        }
+
+        .row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+        .app-row {
+            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+            gap: .75rem; padding: .75rem 0;
+            border-bottom: 1px solid var(--border, #262932);
+        }
+        .app-row:last-child { border-bottom: none; }
+
+        .btn {
+            appearance: none; border: 1px solid var(--border, #262932);
+            background: var(--surface-2, #181b22); color: var(--text, #e7e9ee);
+            border-radius: 8px; padding: .55rem .95rem; font-size: .92rem; font-weight: 500;
+            cursor: pointer;
+        }
+        .btn.primary { background: var(--accent, #ff4f9a); border-color: transparent; color: #fff; }
+        .btn.danger { background: #c9334a; border-color: transparent; color: #fff; }
+        .btn.danger-outline { border-color: rgba(240, 98, 119, 0.5); color: #ff7c8f; }
+        .btn:disabled { opacity: .55; cursor: not-allowed; }
+
+        .msg { margin-top: .75rem; font-size: .92rem; }
+        .msg.err { color: #ff7c8f; }
+        .msg.ok { color: #5ad49a; }
+
+        footer {
+            margin-top: 3rem; padding-top: 1.25rem;
+            border-top: 1px solid var(--border, #262932);
+            color: var(--text-3, #8b909b); font-size: .875rem;
+        }
+    </style>
+</head>
+
+<body>
+    <main class="wrap">
+        <h1>RoseStuffs Account &amp; Data</h1>
+        <p class="sub">
+            One RoseStuffs account syncs across any rosestuffs.org page or app you sign into
+            (such as the Medication &amp; Weight Tracker). Here you can download backups, delete
+            synced data for a single app, or permanently delete your entire account.
+        </p>
+
+        <section id="signedOutView" class="card">
+            <h2 style="margin-top:0">Sign in to manage or delete your data</h2>
+            <div class="field">
+                <label for="loginUser">Username</label>
+                <input id="loginUser" autocomplete="username" />
+            </div>
+            <div class="field">
+                <label for="loginPass">Password</label>
+                <input id="loginPass" type="password" autocomplete="current-password" />
+            </div>
+            <div class="row" style="margin-top:1rem">
+                <button class="btn primary" id="loginBtn">Sign in</button>
+            </div>
+            <div class="msg" id="loginMsg"></div>
+            <p class="dim" style="margin-top:1rem">
+                Can't sign in? Email <a href="mailto:rosestuffs-support@pm.me">rosestuffs-support@pm.me</a>
+                with your username to request deletion.
+            </p>
+        </section>
+
+        <section id="signedInView" style="display:none">
+            <div class="card">
+                <div class="row" style="justify-content:space-between">
+                    <div>
+                        <div class="dim">Signed in as</div>
+                        <strong id="acctUser" style="font-size:1.1rem"></strong>
+                    </div>
+                    <button class="btn" id="logoutBtn">Log out</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2 style="margin-top:0">Synced app data</h2>
+                <p class="dim">
+                    Deleting an app's data permanently removes its synced entries, server change history,
+                    and scheduled reminders for that app while keeping your RoseStuffs account and other apps intact.
+                </p>
+                <div id="appsList" class="dim">Loadingâ€¦</div>
+                <div class="msg" id="appsMsg"></div>
+            </div>
+
+            <div class="card">
+                <h2 style="margin-top:0">Delete entire account</h2>
+                <div class="warn">
+                    This permanently deletes your RoseStuffs account, sign-in sessions, change history,
+                    scheduled reminders, and synced data across <strong>every</strong> rosestuffs.org page and app.
+                    It cannot be undone. Download backups of any app above first if you want a copy.
+                </div>
+                <div class="field">
+                    <label for="delPass">Enter your password to confirm</label>
+                    <input id="delPass" type="password" autocomplete="current-password" />
+                </div>
+                <div class="row">
+                    <button class="btn danger" id="deleteAcctBtn">Delete entire account</button>
+                </div>
+                <div class="msg" id="delAcctMsg"></div>
+            </div>
+        </section>
+
+        <footer>
+            <a href="/meds/">Medication &amp; Weight Tracker</a> &middot;
+            <a href="/apps/meds/privacy-policy/">Meds Privacy Policy</a> &middot;
+            <a href="/home/">rosestuffs.org</a>
+        </footer>
+    </main>
+
+    <script src="/auth.js?v=20261217a"></script>
+    <script>
+    (function () {
+        'use strict';
+        const PUSH_BACKEND = 'https://notifications-backend.rosiesite.workers.dev';
+        const AuthCtor = window.AuthManager || window.AuthManagerWip;
+        const auth = new AuthCtor('account');
+
+        const $ = id => document.getElementById(id);
+        const signedOutView = $('signedOutView');
+        const signedInView = $('signedInView');
+
+        function setMsg(el, text, cls) {
+            el.textContent = text || '';
+            el.className = 'msg' + (cls ? ' ' + cls : '');
+        }
+
+        async function clearPush(appName) {
+            const q = appName ? '?app=' + encodeURIComponent(appName) : '';
+            try {
+                await auth.fetchWithAuth(PUSH_BACKEND + '/api/push/account' + q, { method: 'DELETE' });
+            } catch (e) { /* best-effort */ }
+        }
+
+        async function downloadApp(appName) {
+            setMsg($('appsMsg'), 'Downloading backupâ€¦');
+            try {
+                const res = await auth.fetchWithAuth(
+                    auth.config.baseUrl + '/api/data/' + encodeURIComponent(appName) + '?v=2',
+                    { method: 'GET' }
+                );
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Download failed');
+                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = appName + '-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+                setMsg($('appsMsg'), 'Downloaded backup for ' + appName + '.', 'ok');
+            } catch (e) {
+                setMsg($('appsMsg'), e.message, 'err');
+            }
+        }
+
+        async function loadApps() {
+            const listEl = $('appsList');
+            listEl.textContent = 'Loadingâ€¦';
+            try {
+                const res = await auth.listApps();
+                const apps = (res && res.apps) || [];
+                if (!apps.length) {
+                    listEl.innerHTML = '<div class="dim">No synced app data stored on this account.</div>';
+                    return;
+                }
+                listEl.innerHTML = '';
+                apps.forEach(a => {
+                    const row = document.createElement('div');
+                    row.className = 'app-row';
+                    const info = document.createElement('div');
+                    const name = document.createElement('strong');
+                    name.textContent = a.appName;
+                    const meta = document.createElement('div');
+                    meta.className = 'dim';
+                    meta.textContent = a.lastUpdated ? 'Last updated: ' + a.lastUpdated : '';
+                    info.appendChild(name);
+                    info.appendChild(meta);
+
+                    const acts = document.createElement('div');
+                    acts.className = 'row';
+                    const dlBtn = document.createElement('button');
+                    dlBtn.className = 'btn';
+                    dlBtn.textContent = 'Download backup';
+                    dlBtn.addEventListener('click', () => downloadApp(a.appName));
+
+                    const delBtn = document.createElement('button');
+                    delBtn.className = 'btn danger-outline';
+                    delBtn.textContent = 'Delete data';
+                    delBtn.addEventListener('click', async () => {
+                        if (!confirm('Permanently delete all synced data, history, and reminders for ' + a.appName + '? Download a backup first if needed.')) return;
+                        setMsg($('appsMsg'), 'Deleting ' + a.appName + 'â€¦');
+                        try {
+                            await clearPush(a.appName);
+                            await auth.deleteAppData(a.appName);
+                            setMsg($('appsMsg'), 'Deleted synced data for ' + a.appName + '.', 'ok');
+                            await loadApps();
+                        } catch (e) {
+                            setMsg($('appsMsg'), e.message, 'err');
+                        }
+                    });
+
+                    acts.appendChild(dlBtn);
+                    acts.appendChild(delBtn);
+                    row.appendChild(info);
+                    row.appendChild(acts);
+                    listEl.appendChild(row);
+                });
+            } catch (e) {
+                listEl.textContent = 'Could not load app list: ' + e.message;
+            }
+        }
+
+        function renderAuth() {
+            if (auth.isLoggedIn() && auth.currentUser) {
+                signedOutView.style.display = 'none';
+                signedInView.style.display = 'block';
+                $('acctUser').textContent = auth.currentUser.username || 'Signed in';
+                loadApps();
+            } else {
+                signedOutView.style.display = 'block';
+                signedInView.style.display = 'none';
+            }
+        }
+
+        $('loginBtn').addEventListener('click', async () => {
+            setMsg($('loginMsg'), '');
+            const u = $('loginUser').value.trim();
+            const p = $('loginPass').value;
+            if (!u || !p) { setMsg($('loginMsg'), 'Enter username and password.', 'err'); return; }
+            try {
+                await auth.login(u, p);
+                $('loginPass').value = '';
+                renderAuth();
+            } catch (e) {
+                setMsg($('loginMsg'), e.message, 'err');
+            }
+        });
+
+        $('logoutBtn').addEventListener('click', () => {
+            auth.logout();
+            renderAuth();
+        });
+
+        $('deleteAcctBtn').addEventListener('click', async () => {
+            setMsg($('delAcctMsg'), '');
+            const pass = $('delPass').value;
+            if (!pass) { setMsg($('delAcctMsg'), 'Enter your password to confirm.', 'err'); return; }
+            if (!confirm('Permanently delete your RoseStuffs account and ALL synced data across every app? This cannot be undone.')) return;
+            try {
+                await clearPush(null);
+                await auth.deleteAccount(pass);
+                $('delPass').value = '';
+                renderAuth();
+                setMsg($('loginMsg'), 'Your account and all synced data have been permanently deleted.', 'ok');
+            } catch (e) {
+                setMsg($('delAcctMsg'), e.message, 'err');
+            }
+        });
+
+        auth.initialize().then(renderAuth);
+    })();
+    </script>
+</body>
+
+</html>

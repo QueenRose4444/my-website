@@ -366,12 +366,33 @@
         const missedN = medsOn ? missedCount() : 0;
         const checkinDue = pain && set.painScale === 'dvprs' && window.Pain
             && !window.Pain.checkinDoneOn(S.state.pains, todayYmd());
-        const rows = meds.map(m => {
+        const dueItems = medsOn && window.DueNow ? window.DueNow.items() : [];
+        const dueIds = new Set(dueItems.map(x => x.med.id));
+        const laterMeds = meds.filter(m => !dueIds.has(m.id));
+        const nowMs = Date.now();
+        const fmtCountdown = ms => {
+            const mins = Math.max(1, Math.round(ms / 60000));
+            if (mins < 60) return `${mins}m`;
+            const hrs = Math.floor(mins / 60);
+            const remM = mins % 60;
+            if (hrs < 48) return remM ? `${hrs}h ${remM}m` : `${hrs}h`;
+            const days = Math.round(hrs / 24);
+            return `${days}d`;
+        };
+        const rows = laterMeds.map(m => {
             const nd = D.predictNextDose(m, S.scheduleDoses(m.id), set);
             const late = nd ? D.lateDoseStatus(m, nd) : null;
-            const sub = !nd ? (D.isPRN(m) && S.medDoses(m.id).length ? 'when needed' : 'no doses yet')
-                : late ? 'overdue'
-                : `next ${D.slotLabel(nd, set)} ${D.dayLabel(nd.date).toLowerCase()} · ${D.fmtDoseCount(m, nd.dose, S.state.pens)}`;
+            let sub;
+            if (!nd) {
+                sub = D.isPRN(m) && S.medDoses(m.id).length ? 'as needed' : 'no doses yet';
+            } else if (late) {
+                sub = 'overdue';
+            } else {
+                const dueTs = new Date(nd.date).getTime();
+                const delta = dueTs - nowMs;
+                const when = delta > 60000 ? `due in ${fmtCountdown(delta)} · ` : '';
+                sub = `${when}${D.slotLabel(nd, set)} ${D.dayLabel(nd.date).toLowerCase()} · ${D.fmtDoseCount(m, nd.dose, S.state.pens)}`;
+            }
             // "Log now": the usual dose at the moment of the press, no form. Offered
             // only when there is a usual dose to log.
             const nowDose = usualDose(m, nd);
@@ -389,10 +410,10 @@
                     aria-label="Log ${escapeHtml(D.fmtDoseCount(m, nowDose, S.state.pens))} of ${escapeHtml(m.name)} now">Log now</button>` : ''}
             </div>`;
         }).join('');
+        const hasOther = pain || checkinDue || set.weightTrackingEnabled !== false || labs || missedN || (medsOn && !meds.length);
         openModal({
             title: 'Log…',
-            bodyHtml: `${medsOn ? window.DueNow.sheetHtml() : ''}<div class="sheet-rows">
-                ${rows}
+            bodyHtml: `${medsOn ? window.DueNow.sheetHtml() : ''}${rows ? `<div class="sheet-sec-label">${dueItems.length ? 'Due later' : 'Medications'}</div><div class="sheet-rows">${rows}</div>` : ''}${hasOther ? `<div class="sheet-sec-label">Other</div><div class="sheet-rows">
                 ${pain ? `<button class="sheet-row" data-sheet-pain>
                     <span class="qicon sm">${Icons.pain}</span>
                     <span class="sheet-main">Log pain</span>
@@ -420,7 +441,7 @@
                     <span class="qicon sm">${Icons.plus}</span>
                     <span class="sheet-main">Add a medication</span>
                 </button>` : ''}
-            </div>`,
+            </div>` : ''}`,
             onMount(modal, close) {
                 modal.addEventListener('click', e => {
                     // a name in the Due now list opens the full form (due-now.js does

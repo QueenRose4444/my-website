@@ -114,25 +114,28 @@
 <body>
     <main class="wrap">
         <h1>Medication &amp; Weight Tracker Privacy Policy</h1>
-        <p class="updated">Last updated: 16 November 2026</p>
+        <p class="updated">Last updated: 17 December 2026</p>
 
         <p class="lede">
-            The Medication &amp; Weight Tracker at
-            <a href="/meds/">rosestuffs.org/meds/</a> is a web app for recording the
-            medication you take, your weight and, if you switch it on, pain. It runs in
-            your browser. It is a personal project run by one developer, not a health
-            service.
+            The Medication &amp; Weight Tracker — available on the web at
+            <a href="/meds/">rosestuffs.org/meds/</a> and as the Android app
+            <strong>RoseStuffs Meds</strong> (<code>org.rosestuffs.meds</code>) — is a
+            personal tool for recording the medication you take, your weight and, if you
+            switch them on, pain and blood tests. It is a personal project run by one
+            developer, not a health service or medical device.
         </p>
 
         <div class="callout">
             <p style="margin:0">
-                Without an account, everything you enter stays in your browser and
+                Without an account, everything you enter stays on your device and
                 none of it is sent to us. If you create an account, your entries are
                 stored on our server so that your devices can share them. They are
                 health information, and they are <strong>not</strong> end-to-end
                 encrypted: the developer is technically able to read them. There is
                 no advertising, and nothing you enter is sold or passed to anyone
-                else. Page visits are counted by Cloudflare, which hosts the site.
+                else. On the website, page visits are counted by Cloudflare; the
+                Android app loads locally with no analytics or third-party font
+                requests.
             </p>
         </div>
 
@@ -190,29 +193,25 @@
         </p>
         <p>
             <strong>4. Reminders, if you switch notifications on.</strong>
-            Reminders need an account. When you switch them on:
         </p>
         <ul>
             <li>
-                Your browser creates a push subscription, which is an address at the
-                push service run by your browser's maker (Google, Mozilla or Apple)
-                together with encryption keys. It is stored by our notifications
-                service until you switch notifications off.
+                <strong>On the Android app (RoseStuffs Meds):</strong> reminders are
+                scheduled <strong>locally on your phone</strong> and work offline
+                without an account. Nothing about your reminders leaves your phone
+                unless you separately sign in to sync your entries.
             </li>
             <li>
-                The app uploads about the next week of reminders: the time of each one
-                and its text. The text includes the medication's name and the dose, and
-                the injection site if you track that. Reminders are replaced whenever
-                your schedule changes and are deleted a week after their time.
-            </li>
-            <li>
-                Each reminder is delivered through that push service, encrypted so
-                that the push service cannot read its text.
-            </li>
-            <li>
-                If you answer a reminder from the notification itself, for example by
-                asking to be reminded again, that answer is sent to the notifications
-                service so it can act on it.
+                <strong>On the website:</strong> web reminders need an account. When
+                you switch them on, your browser creates a push subscription (an
+                address at your browser maker's push service — Google, Mozilla or
+                Apple — plus encryption keys), stored by our notifications service
+                until you switch notifications off. The website uploads about the next
+                week of reminders (time, medication name, dose, and injection site if
+                tracked); reminders are replaced when your schedule changes, deleted a
+                week after their time, and delivered encrypted so the push service
+                cannot read them. Answering a web reminder from the notification sends
+                that action to our notifications service.
             </li>
         </ul>
         <p>
@@ -248,8 +247,16 @@
         <h2>Permissions</h2>
         <ul>
             <li>
-                <strong>Notifications</strong>, asked for only when you switch
-                reminders on.
+                <strong>Notifications</strong> (<code>POST_NOTIFICATIONS</code> on Android),
+                asked for only when you switch reminders on.
+            </li>
+            <li>
+                <strong>Alarms &amp; reminders</strong> (<code>SCHEDULE_EXACT_ALARM</code> on Android, optional),
+                so medication reminders can fire on time when the phone is idle.
+            </li>
+            <li>
+                <strong>Run at startup</strong> (<code>RECEIVE_BOOT_COMPLETED</code> on Android),
+                used solely to reschedule your local medication reminders after your phone restarts.
             </li>
         </ul>
         <p>
@@ -298,11 +305,14 @@
                 browser's push subscription from our notifications service.
             </li>
             <li>
-                <strong>On our server:</strong> there is no delete-account button yet.
-                Write to the address below and give the username, and the account will
-                be deleted together with its entries, their history and any reminders.
-                You may be asked to show that the account is yours, for example by
-                changing something in it on request.
+                <strong>On our server (self-serve):</strong> you can permanently delete
+                either your meds data alone or your entire RoseStuffs account (across
+                all pages) at any time from <strong>Settings &rarr; Account</strong> in
+                the app, or on the web at
+                <a href="https://rosestuffs.org/account/">rosestuffs.org/account/</a>.
+                Deleting removes your current entries, their server-side change history,
+                and any stored push subscriptions or scheduled reminders. You can also
+                email the address below with your username if you cannot sign in.
             </li>
         </ul>
         <p>
