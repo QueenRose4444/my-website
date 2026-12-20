@@ -114,7 +114,11 @@
     // ------------------------------------------------
     // shared chrome: med switcher + low-supply banner
     // ------------------------------------------------
-    /** "4:50 AM", "tomorrow 4:50 AM", or "Sat 4:50 AM": the day whenever it is not today. */
+    /**
+     * "4:50 AM", "tomorrow 4:50 AM", "Sat 4:50 AM" within the coming week, or the date
+     * ("28 Dec 4:50 AM") further off or in the past, where a weekday alone would read
+     * as this week's.
+     */
     function atText(ts, set) {
         const t = D.fmtTime(ts, set);
         const day = new Date(ts); day.setHours(0, 0, 0, 0);
@@ -122,7 +126,8 @@
         const diff = Math.round((day.getTime() - today.getTime()) / 86400000);
         if (diff === 0) return t;
         if (diff === 1) return `tomorrow ${t}`;
-        return `${new Date(ts).toLocaleDateString('en', { weekday: 'short' })} ${t}`;
+        if (diff > 1 && diff < 7) return `${new Date(ts).toLocaleDateString('en', { weekday: 'short' })} ${t}`;
+        return `${D.fmtDateShort(ts)} ${t}`;
     }
 
     /**
@@ -132,25 +137,54 @@
      * (the same figures as the next-dose card).
      * @param {Med[]} meds the meds the chart is drawing
      */
+    /**
+     * One med's level figures: the estimated level now, and the peak and low between
+     * now and its next dose. Home's short lines and the table under the chart both read
+     * these. `next` is whichever extreme comes first that is still ahead (more than a
+     * minute away): the peak while the level is rising, the low once it is falling.
+     * `shown(v)` says whether an amount is worth a figure at all. null when nothing is logged.
+     * @param {Med} m
+     * @returns {{log:any[], now:number, ext:any, overdue:boolean, stopped:boolean,
+     *   next:{kind:string, v:number, ts:number}|null, shown:(v:number) => boolean}|null}
+     */
+    function levelFigures(m) {
+        const log = window.Store.medDoses(m.id);
+        if (!log.length) return null;
+        const stopped = !!m.stoppedAt;
+        const nd = stopped ? null : window.DueNow.slotNd(m);
+        const now = D.medLevelAt(log, m, Date.now());
+        // A next dose already due: "until the next dose" is over, so there is no peak
+        // or low ahead to show, only the level now (the same three numbers otherwise).
+        const ndTs = nd ? new Date(nd.date).getTime() : null;
+        const overdue = ndTs != null && ndTs <= Date.now();
+        const ext = stopped || overdue ? null : D.levelExtremes(log, m, ndTs);
+        const soon = Date.now() + 60000;
+        const next = ext ? [{ kind: 'peak', v: ext.peak.v, ts: ext.peak.ts }, { kind: 'low', v: ext.low.v, ts: ext.low.ts }]
+            .filter(x => x.ts > soon).sort((a, b) => a.ts - b.ts)[0] || null : null;
+        // Nothing worth a number: it rounds to 0, or is under 1% of the last dose.
+        const last = log.find(x => !x.estimated) || log[0];
+        const one = last ? Number(last.dose) || 0 : 0;
+        const shown = v => v != null && isFinite(v) && D.fmtAmount(v) !== '0' && !(one > 0 && v < one * 0.01);
+        return { log, now, ext, overdue, stopped, next, shown };
+    }
+
+    /** A level's unit, plural for a countable one ("0.9 tablets", "1 tablet"). */
+    function levelUnit(m, v) {
+        const u = String(m.unit || '');
+        return D.isCountableUnit(u) && D.fmtAmount(v) !== '1' && !/s$/.test(u) ? u + 's' : u;
+    }
+
     function levelSummaryHtml(meds, set) {
         const Store = window.Store;
         const rows = meds.filter(m => D.hasPharmacokinetics(m)).map(m => {
-            const log = Store.medDoses(m.id);
-            if (!log.length) return '';
-            const stopped = !!m.stoppedAt;
-            const nd = stopped ? null : window.DueNow.slotNd(m);
-            const now = D.medLevelAt(log, m, Date.now());
-            // A next dose already due: "until the next dose" is over, so there is no peak
-            // or low ahead to show, only the level now (the same three numbers otherwise).
-            const ndTs = nd ? new Date(nd.date).getTime() : null;
-            const overdue = ndTs != null && ndTs <= Date.now();
-            const ext = stopped || overdue ? null : D.levelExtremes(log, m, ndTs);
-            const unit = escapeHtml(m.unit || '');
+            const f = levelFigures(m);
+            if (!f) return '';
+            const { log, now, ext, overdue, stopped, shown } = f;
             const last = log.find(x => !x.estimated) || log[0];
             const doseTxt = last ? D.fmtDoseCount(m, last.dose, Store.state.pens) : '';
             const how = stopped ? 'stopped' : D.isPRN(m) ? 'when needed' : D.fmtFreq(D.freqOf(m));
             const cell = (k, v, sub) => `<div class="lvl-cell"><div class="k">${k}</div>
-                <div class="v tabular-mono">${v == null ? '<span class="dim">—</span>' : `${D.fmtAmount(v)} <span class="dim-sm">${unit}</span>`}</div>
+                <div class="v tabular-mono">${!shown(v) ? '<span class="dim">—</span>' : `${D.fmtAmount(v)} <span class="dim-sm">${escapeHtml(levelUnit(m, v))}</span>`}</div>
                 ${sub ? `<div class="vsub">${sub}</div>` : ''}</div>`;
             return `<div class="lvl-row" data-lvl-med="${escapeHtml(m.id)}">
                 <div class="lvl-name"><span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>
@@ -286,7 +320,9 @@
         const stopped = !!d.med.stoppedAt;
         const locOn = set.shotLocationTrackingEnabled && d.isInjection;
 
-        const dosePicker = local.pickingNextDose ? `
+        // the picker is open on one med's card at a time (Home can show several cards)
+        const picking = local.pickingNextDose === true || local.pickingNextDose === d.med.id;
+        const dosePicker = picking ? `
             <div class="chip-grp" style="margin-top:6px;gap:4px">
                 ${d.med.doses.map(x => `<button class="chip sm ${nd && nd.dose === x ? 'active' : ''}" data-action="set-next-dose" data-id="${escapeHtml(d.med.id)}" data-dose="${x}">${x}${escapeHtml(d.med.unit)}</button>`).join('')}
             </div>` : (nd ? `
@@ -371,7 +407,7 @@
                 </div>
                 <div class="meta-cell">
                     <div class="k k-flex"><span>Next ${d.isInjection ? 'entry' : 'dose'}</span>
-                        ${nd && !(nd.usualTimes && nd.usualTimes.length) ? `<button class="link" data-action="toggle-next-dose-pick">${local.pickingNextDose ? 'cancel' : 'change'}</button>` : ''}
+                        ${nd && !(nd.usualTimes && nd.usualTimes.length) ? `<button class="link" data-action="toggle-next-dose-pick" data-id="${escapeHtml(d.med.id)}">${picking ? 'cancel' : 'change'}</button>` : ''}
                     </div>
                     ${dosePicker}
                 </div>
@@ -1669,5 +1705,5 @@
                 </div>` : ''}`;
     }
 
-    window.Views = { local, derive, renderDashboard, renderHistory, renderCalendar, renderMeds, nextDoseHtml };
+    window.Views = { local, derive, renderDashboard, renderHistory, renderCalendar, renderMeds, nextDoseHtml, levelFigures, levelUnit, atText };
 })();

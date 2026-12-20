@@ -295,7 +295,8 @@
     function syncSwitch(el) {
         if (!el.matches('.toggle')) return;
         if (el.getAttribute('role') !== 'switch') el.setAttribute('role', 'switch');
-        if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+        // always a tab stop: a redraw that put focus back on it may have marked it -1
+        if (el.getAttribute('tabindex') !== '0') el.setAttribute('tabindex', '0');
         const on = String(el.classList.contains('on'));
         if (el.getAttribute('aria-checked') !== on) el.setAttribute('aria-checked', on);
         if (!el.hasAttribute('aria-label')) {

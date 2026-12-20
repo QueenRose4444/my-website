@@ -243,10 +243,13 @@
                         + window.MedData.fmtTime(allowed.at, st.settings));
                     break;
                 }
-                case 'toggle-next-dose-pick':
-                    V.local.pickingNextDose = !V.local.pickingNextDose;
+                case 'toggle-next-dose-pick': {
+                    // open on this med's card only; pressing it again closes it
+                    const pid = id || S().state.activeMedId;
+                    V.local.pickingNextDose = V.local.pickingNextDose === pid || V.local.pickingNextDose === true ? false : pid;
                     App.render();
                     break;
+                }
                 case 'set-next-dose': {
                     const dose = parseFloat(el.dataset.dose);
                     V.local.pickingNextDose = false;

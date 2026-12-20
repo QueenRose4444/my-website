@@ -235,7 +235,7 @@
         const today = it.nd.date && D.ymd(new Date(it.dueTs)) === D.ymd(new Date(now));
         const dueAt = D.fmtTimeStr(it.nd.time, set);
         const menuId = `due-menu-${scope}-${id}`;
-        const detailOpen = scope === 'c' && nextOpen === m.id;
+        const detailOpen = scope === 'c' && nextOpen === 'due:' + m.id;
         // the full next-dose card for this med: its last dose, level, and the dose to take next time
         const detailBtn = scope === 'c' ? `<button type="button" class="btn small ghost" data-due="details" data-med="${id}" aria-expanded="${detailOpen}">${detailOpen ? 'Hide dose details' : 'Next dose details'}</button>` : '';
         let main, menu, blocked;
@@ -313,10 +313,27 @@
             <div class="due-list">${list.map(it => rowHtml(it, set, now, scope)).join('')}</div>`;
     }
 
+    /** Doses this close together are one moment ("both at 9:00"). */
+    const SAME_SLOT_MS = 10 * 60000;
     /**
-     * The next dose to name under the Due now list (one not already listed there).
-     * Viewing one med: that med's next dose, however far off. Viewing all meds: the
-     * soonest one among the meds being taken. null when there is none.
+     * Two next doses are the same slot: minutes apart, or the same day in the same named
+     * time of day (a period reminds everyone in it at one time). A shared anchor alone
+     * ("with breakfast") is not: those keep their own clock times. An overdue dose is
+     * never in a slot with one that is not, so "overdue" is said only of what is.
+     */
+    function sameSlot(a, b) {
+        if (!!D.lateDoseStatus(a.med, a.nd) !== !!D.lateDoseStatus(b.med, b.nd)) return false;
+        if (Math.abs(a.ts - b.ts) <= SAME_SLOT_MS) return true;
+        if (D.ymd(new Date(a.ts)) !== D.ymd(new Date(b.ts))) return false;
+        return !!a.nd.periodName && a.nd.periodName === b.nd.periodName;
+    }
+
+    /**
+     * The next dose to name under the Due now list (one not already listed there), and
+     * every other med whose next dose falls in the same slot. Viewing one med: that med's
+     * next dose, however far off, on its own. Viewing all meds: the soonest slot among
+     * the meds being taken. null when there is none.
+     * @returns {{med:any, nd:any, ts:number, group:Array<{med:any, nd:any, ts:number}>}|null}
      */
     function nextUp(now) {
         now = now || Date.now();
@@ -329,26 +346,38 @@
         if (viewed && !D.isPRN(viewed) && !listed.has(viewed.id)) {
             const nd = slotNd(viewed, now);
             const ts = nd ? new Date(nd.date).getTime() : NaN;
-            if (Number.isFinite(ts)) return { med: viewed, nd, ts };
+            if (Number.isFinite(ts)) { const one = { med: viewed, nd, ts }; return Object.assign({ group: [one] }, one); }
         }
-        let best = null;
+        const all = [];
         for (const med of live) {
             if (D.isPRN(med) || listed.has(med.id)) continue;
             const nd = slotNd(med, now);
             const ts = nd ? new Date(nd.date).getTime() : NaN;
-            if (!Number.isFinite(ts)) continue;
-            if (!best || ts < best.ts) best = { med, nd, ts };
+            if (Number.isFinite(ts)) all.push({ med, nd, ts });
         }
-        return best;
+        if (!all.length) return null;
+        all.sort((a, b) => a.ts - b.ts);
+        const best = all[0];
+        return Object.assign({ group: all.filter(x => x === best || sameSlot(best, x)) }, best);
     }
-    // Which med's next-dose details are open under the line (one at a time).
+    // What is open under Due now, one at a time: a row's "Next dose details"
+    // ('due:' and that med's id) or the Next line ('next:' and its first med's id).
+    // Two keys, so taking a dose whose row details were open does not open the line.
     let nextOpen = null;
+
+    /** "Spironolactone + Vitamin D3", "A, B + 1 more" */
+    function namesHtml(group) {
+        const n = group.map(x => `<b>${escapeHtml(x.med.name)}</b>`);
+        if (n.length <= 2) return n.join(' + ');
+        return `${n.slice(0, 2).join(', ')} + ${n.length - 2} more`;
+    }
 
     function nextLineHtml(now) {
         const n = nextUp(now);
+        // a row's details stay open only while that row is listed
+        if (nextOpen && nextOpen.startsWith('due:') && !items(now).some(it => 'due:' + it.med.id === nextOpen)) nextOpen = null;
         if (!n) {
-            // keep a card opened from a Due now row's ⋯ (that med is in the list)
-            if (nextOpen && !items(now).some(it => it.med.id === nextOpen)) nextOpen = null;
+            if (nextOpen && nextOpen.startsWith('next:')) nextOpen = null;
             return '';
         }
         const set = S().state.settings;
@@ -357,16 +386,19 @@
         // a dose tied to a moment of the day says so: "in 11 h · before bed · 10:30 PM"
         const anchor = D.anchorLabel(n.nd.anchor);
         const clock = (anchor && !late ? anchor + ' · ' : '') + D.fmtTimeStr(n.nd.time, set);
-        const open = nextOpen === n.med.id;
-        const detail = open && window.Views && window.Views.nextDoseHtml ? window.Views.nextDoseHtml(n.med.id) : '';
-        return `<button type="button" class="due-next" data-due="next" data-med="${escapeHtml(n.med.id)}" aria-expanded="${open}">
-                <span class="ml-dot" style="background:${escapeHtml(n.med.color || '#5fc8c8')}"></span>
-                <span class="due-next-text">Next: <b>${escapeHtml(n.med.name)}</b> · ${escapeHtml(words)}${
+        const open = nextOpen === 'next:' + n.med.id;
+        const group = n.group || [n];
+        // every med of the slot, each its own card (its own dose picker and levels)
+        const detail = open && window.Views && window.Views.nextDoseHtml
+            ? group.map(x => `<div class="due-next-one" data-next-med="${escapeHtml(x.med.id)}">${window.Views.nextDoseHtml(x.med.id)}</div>`).join('') : '';
+        return `<button type="button" class="due-next" data-due="next" data-med="${escapeHtml(n.med.id)}" data-next-count="${group.length}" aria-expanded="${open}">
+                <span class="due-next-dots">${group.slice(0, 3).map(x => `<span class="ml-dot" style="background:${escapeHtml(x.med.color || '#5fc8c8')}"></span>`).join('')}</span>
+                <span class="due-next-text">Next: ${namesHtml(group)} · ${escapeHtml(words)}${
                     // today it is "in 9 h · 6:34 PM"; another day the words say enough
                     words === 'now' || late ? '' : D.ymd(new Date(n.ts)) !== D.ymd(new Date(now || Date.now()))
                         ? (anchor ? ` · ${escapeHtml(anchor)}` : '') : ` · ${escapeHtml(clock)}`}</span>
                 <span class="due-next-chev" aria-hidden="true">${open ? '▴' : '›'}</span>
-            </button>${detail ? `<div class="due-next-detail">${detail}</div>` : ''}`;
+            </button>${detail ? `<div class="due-next-detail${group.length > 1 ? ' is-group' : ''}">${detail}</div>` : ''}`;
     }
 
     function cardInner(now) {
@@ -414,7 +446,8 @@
         const toast = window.UI.toast;
         const med = S().state.meds.find(m => m.id === medId);
         if (act === 'next' || act === 'details') {
-            nextOpen = nextOpen === medId ? null : medId;
+            const k = (act === 'next' ? 'next:' : 'due:') + medId;
+            nextOpen = nextOpen === k ? null : k;
             refresh();
             return;
         }
@@ -424,6 +457,8 @@
             window.Modals.logDose(null, { medId });
             return;
         }
+        // a dose logged or skipped: its row, and the details under it, go
+        if (nextOpen && nextOpen.startsWith('due:') && (act === 'all' || nextOpen === 'due:' + medId)) nextOpen = null;
         if (act === 'all') {
             const done = items().filter(plainOk).map(it => take(it.med.id)).filter(Boolean);
             if (done.length) {

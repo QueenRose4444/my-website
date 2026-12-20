@@ -49,6 +49,8 @@ declare global {
         HomeCards: any;
         /** views.js — every rendered page. */
         Views: any;
+        /** settings-kit.js — the parts the Settings sections are built from, and the sections (settings-*.js). */
+        SettingsUI: any;
         /** The five modals-*.js files, which all assign into this one object. */
         Modals: any;
         /** onboarding.js — first-run flow and v1/v2 import. */

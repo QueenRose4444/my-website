@@ -161,6 +161,25 @@
     }
 
     /**
+     * The numbers beside a med's short line: its estimated level now and the next
+     * extreme ahead: the peak while it is still rising, the low once it is falling
+     * ("19.7 mg now · peak 32.3 mg 11:34 AM", "46.3 mcg now · low 31 mcg tomorrow 9:00 AM").
+     * The same figures as the table under the full chart (Views.levelFigures); an
+     * amount too small to matter is left out, as the table leaves it out.
+     */
+    function levelFiguresText(m, set) {
+        const V = window.Views;
+        const f = V && V.levelFigures ? V.levelFigures(m) : null;
+        if (!f) return '';
+        const amt = v => `${D.fmtAmount(v)} ${V.levelUnit(m, v)}`.trim();
+        const parts = [];
+        if (f.shown(f.now)) parts.push(`${amt(f.now)} now`);
+        // as-needed: no next dose, so nothing ahead to name
+        if (f.next && !D.isPRN(m) && f.shown(f.next.v)) parts.push(`${f.next.kind} ${amt(f.next.v)} ${V.atText(f.next.ts, set)}`);
+        return parts.join(' · ');
+    }
+
+    /**
      * The level card's short form: one row per med with a small line of its estimated
      * level over the last days and a word for where it is going. The full chart is
      * one tap away (Details), with its ranges, table and options.
@@ -178,6 +197,7 @@
             const from = now - days * 86400000, N = 48;
             const vals = log.length ? Array.from({ length: N }, (_, i) => D.medLevelAt(log, m, from + (i / (N - 1)) * (now - from))) : [];
             const word = levelWord(m, log, nd, now);
+            const figs = levelFiguresText(m, set);
             const color = m.stoppedAt ? 'var(--text-4)' : (m.color || '#5fc8c8');
             return `<div class="lvl-mini-row${m.stoppedAt ? ' is-stopped' : ''}" data-lvl-mini="${escapeHtml(m.id)}">
                 <span class="ml-dot" style="background:${escapeHtml(m.stoppedAt ? '#666a75' : (m.color || '#5fc8c8'))}"></span>
@@ -185,6 +205,7 @@
                     <span class="lvl-mini-word">${escapeHtml(word)}</span></span>
                 <span class="lvl-mini-spark">${sparkSvg(vals, { w: 112, h: 30, color: escapeHtml(color), dashed: !!m.stoppedAt, zero: true,
                     label: `${m.name}: estimated level over the last ${Math.round(days)} days` })}</span>
+                ${figs ? `<span class="lvl-mini-figs" data-lvl-figs>${escapeHtml(figs)}</span>` : ''}
             </div>`;
         });
         return rows.length ? `<div class="lvl-mini">${rows.join('')}</div>`
