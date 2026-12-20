@@ -1219,6 +1219,18 @@
     }
 
     /**
+     * May one press log this dose at `atTs`, with no form? No when a minimum gap or a
+     * daily limit says "not yet", and also when one dose alone is over a daily limit
+     * (waiting will never make it fit, so nextAllowedDose has no time to give): the
+     * form shows that warning instead.
+     */
+    function oneTapAllowed(med, doseLog, allMeds, allDoses, amount, atTs) {
+        if (nextAllowedDose(med, doseLog, allMeds, allDoses, amount, atTs)) return false;
+        const size = amount > 0 ? amount : (med.doses && med.doses.length ? Math.min.apply(null, med.doses) : 1);
+        return !ceilingCheck(allMeds || [], allDoses || [], med, size, atTs || Date.now()).some(r => r.level === 'over');
+    }
+
+    /**
      * Does this med have anything to say about when the next dose may be?
      * Absent guidance is absent, not zero — a med with no published minimum gap and
      * no ingredient ceiling simply has no answer, and inventing one would be the invented-default
@@ -2902,8 +2914,10 @@
      * @param {Med} med
      * @param {{date: Date|string}} nextDose  a predictNextDose() result — it is the
      *   whole object, not a timestamp
-     * @returns {{daysLate:number, action:string, info:Object|null}|null} `action` is
-     *   'take' or 'skip'.
+     * @returns {{daysLate:number, action:string, info:Object|null, curated:boolean}|null}
+     *   `action` is 'take' or 'skip'. `info` is the med's saved guidance when it has a
+     *   late-dose window, else null (the half-interval rule decided). `curated`: that
+     *   guidance is published (a source, or the preset's own window), not typed in.
      *   null when not meaningfully overdue. Handles LATE only — a dose taken too
      *   EARLY is not its problem; that is the minimum-gap warning's job.
      */
@@ -2925,14 +2939,19 @@
             return null;
         }
         const daysLate = (now - due.getTime()) / 86400000;
-        const info = med.missedDose || null;
-        let action;
-        if (info) {
-            action = (info.takeWithinDays > 0 && daysLate <= info.takeWithinDays) ? 'take' : 'skip';
-        } else {
-            action = daysLate <= freq / 2 ? 'take' : 'skip';
-        }
-        return { daysLate, action, info };
+        // Guidance counts only when it has a late-dose window. A med with just a minimum
+        // gap saved has none, and gets the common rule: skip a dose more than halfway
+        // to the next one.
+        const saved = med.missedDose || null;
+        const win = saved && saved.takeWithinDays != null ? Number(saved.takeWithinDays) : NaN;
+        const info = Number.isFinite(win) ? saved : null;
+        const action = info ? (win > 0 && daysLate <= win ? 'take' : 'skip') : (daysLate <= freq / 2 ? 'take' : 'skip');
+        // Curated: published guidance (it has a source, or it is the preset's own
+        // window), as opposed to a window the person typed.
+        const preset = info && med.presetId ? MED_PRESETS.find(p => p.presetId === med.presetId) : null;
+        const curated = !!info && (!!info.sourceUrl
+            || !!(preset && preset.missedDose && Number(preset.missedDose.takeWithinDays) === win));
+        return { daysLate, action, info, curated };
     }
 
     /**
@@ -3178,7 +3197,7 @@
         doseLevelAt, medLevelAt, hasPharmacokinetics,
         resolveIngredients, ingredientBaseMg, substancesAcross, medPkParams, peakOffsetDays, doseBaseMg, medEffectThreshold,
         ingredientLedger, nextSafeTime, ceilingCheck, concurrentNsaids,
-        nextAllowedDose, hasDoseTiming,
+        nextAllowedDose, oneTapAllowed, hasDoseTiming,
         recomputeContainerState, supplyByDose, suggestContainerForDose, dailyAmount, medCost, fmtMoney, priceOf,
         isPRN, freqOf, orderMedsForPicker, medPeakHours, doseSlotKey,
         inferContainersFromDoses, estimateBackfillDoses, predictNextDose,

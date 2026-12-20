@@ -35,6 +35,7 @@
         bell: svg('<path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>'),
         container: svg('<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M9 6h6"/><path d="M9 10h6"/><circle cx="12" cy="17" r="2"/>'),
         home: svg('<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>'),
+        calendar: svg('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'),
         history: svg('<path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l4 2"/>'),
         cloud: svg('<path d="M17.5 19a4.5 4.5 0 1 0 0-9h-1.13A7 7 0 1 0 5 14.9"/>'),
         cloudOff: svg('<path d="M17.5 19a4.5 4.5 0 1 0 0-9h-1.13A7 7 0 1 0 5 14.9"/><path d="M3 3l18 18"/>'),
@@ -255,17 +256,22 @@
             if (fallback) focusEl(fallback);
             return;
         }
+        // only what is on screen: a control in a closed menu or a hidden panel cannot
+        // take focus, and focusing it would drop focus to <body>
+        const shown = el => !!el && el.getClientRects().length > 0;
+        const firstShown = scope => /** @type {HTMLElement|null} */ (Array.from(scope.querySelectorAll(FOCUSABLE)).find(shown) || null);
         let target = null;
         try {
             const all = container.querySelectorAll(key.sel);
             if (all.length) target = /** @type {HTMLElement} */ (all[Math.min(key.idx, all.length - 1)]);
         } catch (e) { /* a selector that no longer parses: fall through */ }
+        if (!shown(target)) target = null;
         for (let i = 0; !target && i < key.up.length; i++) {
             let scope = null;
             try { scope = container.querySelector(key.up[i]); } catch (e) { /* ignore */ }
-            if (scope) target = /** @type {HTMLElement|null} */ (scope.querySelector(FOCUSABLE));
+            if (scope) target = firstShown(scope);
         }
-        if (!target) target = /** @type {HTMLElement|null} */ (container.querySelector(FOCUSABLE));
+        if (!target) target = firstShown(container);
         focusEl(target || container);
     }
 
@@ -278,7 +284,7 @@
     // step: it sets aria-pressed on every such button as it appears and whenever its
     // class changes. Buttons that act rather than toggle are listed in NOT_TOGGLE.
     const TOGGLE = 'button.chip, button.swatch-btn, button.bd-loc, button.pain-level, button.med-pill, button.preset';
-    const NOT_TOGGLE = '[data-act]:not([data-act="proj-auto"]), [data-jump], [data-add-area], [data-rm-area], .jump-btn, .med-pill.add, [aria-expanded]';
+    const NOT_TOGGLE = '[data-act]:not([data-act="proj-auto"]), [data-jump], [data-add-area], [data-rm-area], .jump-btn, .med-pill.add, [aria-expanded], .sheet-chip, .cal-link';
 
     /** @param {Element} el */
     /**

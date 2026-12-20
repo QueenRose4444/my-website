@@ -21,9 +21,15 @@
     // they are excluded from sync-conflict detection and never adopted from
     // the server — each device keeps its own copy in DEVICE_KEY
     const DEVICE_KEY = `${APP_NAME}_${ENVIRONMENT}_device`;
+    // Home layouts. 1: the calendar, the stats grid and the level chart first. 2 (the
+    // current one, the defaults below): the weight card first, calendar and stats off.
+    const LAYOUT_1 = { showCalendar: true, showStats: true, chartOrder: 'level-first' };
+    const LAYOUT_2 = { showCalendar: false, showStats: false, chartOrder: 'weight-first' };
+
     const DEVICE_KEYS = ['theme', 'accent', 'textScale', 'dashAll', 'chartOrder',
         'showMedLevel', 'showWeight', 'showCalendar', 'showStats',
         'medRange', 'medProjection', 'medLevelScope', 'medSubstances', 'medYDensity', 'medYFit', 'medShowDots', 'medShowExpected', 'medShowSummary', 'medChartOpts', 'medChartHeight', 'weightRange', 'historyPageSize',
+        'homeLevels', 'homeWeight', 'showOverview', 'homeLayout',
         'pushEnabled']; // push subscriptions are per-browser, so the toggle is too
 
     // Settings the sync fingerprint ignores. Two lists, deliberately:
@@ -148,11 +154,23 @@
         // appearance / layout
         theme: 'dark',
         accent: 'teal',
-        chartOrder: 'level-first',
+        // Home: the weight card comes before the level card; the calendar (it has its own
+        // page) and the stats grid (it repeats the weight card) are off until switched on.
+        chartOrder: 'weight-first',
         showMedLevel: true,
         showWeight: true,
-        showCalendar: true,
-        showStats: true,
+        showCalendar: false,
+        showStats: false,
+        // The level card on Home: 'mini' (one short line per med) or 'full' (the chart).
+        // '' = by screen width: the chart from 900px wide, the lines below that.
+        homeLevels: '',
+        // The weight card's trend: 'spark' (a small line) or 'full' (the chart). '' = by width.
+        homeWeight: '',
+        // The all-meds table ("right now") on Home, when viewing all meds.
+        showOverview: false,
+        // Which Home layout this device's settings belong to (see LAYOUT_1, LAYOUT_2).
+        // A device blob without it is marked 1 when it is loaded (below).
+        homeLayout: 2,
         medLevelRange: 60,
         medRange: 'm',
         medProjection: 'auto',
@@ -694,6 +712,14 @@
                 const dev = JSON.parse(localStorage.getItem(DEVICE_KEY) || 'null');
                 if (dev) {
                     DEVICE_KEYS.forEach(k => { if (dev.settings && dev.settings[k] != null) out.settings[k] = dev.settings[k]; });
+                    // A device blob with no layout marker keeps the Home it had: these
+                    // three stay as they were (what it never set takes that layout's
+                    // value), and homeLayout 1 marks it. The app then offers the
+                    // current layout once (App.offerHomeLayout); nothing changes unasked.
+                    if (dev.settings && dev.settings.homeLayout == null) {
+                        Object.keys(LAYOUT_1).forEach(k => { if (dev.settings[k] == null) out.settings[k] = LAYOUT_1[k]; });
+                        out.settings.homeLayout = 1;
+                    }
                     if (dev.activeMedId && out.meds.some(m => m.id === dev.activeMedId)) out.activeMedId = dev.activeMedId;
                     else out.activeMedId = null; // fall through to next-due
                 }
@@ -1918,6 +1944,8 @@
         },
     };
 
+    // the current Home layout's three choices, for the one-time offer (App.offerHomeLayout)
+    Store.HOME_LAYOUT = LAYOUT_2;
     window.Store = Store;
     window.MED_ENVIRONMENT = ENVIRONMENT;
 })();

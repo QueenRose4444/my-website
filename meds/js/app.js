@@ -8,11 +8,62 @@
 
     const ACCENTS = {
         teal: { color: '#5fc8c8', soft: 'rgba(95,200,200,0.14)', line: 'rgba(95,200,200,0.35)', ink: '#0c2226' },
-        violet: { color: '#a78bfa', soft: 'rgba(167,139,250,0.16)', line: 'rgba(167,139,250,0.35)', ink: '#ffffff' },
+        violet: { color: '#a78bfa', soft: 'rgba(167,139,250,0.16)', line: 'rgba(167,139,250,0.35)', ink: '#1a1033' },
         amber: { color: '#f0b955', soft: 'rgba(240,185,85,0.14)', line: 'rgba(240,185,85,0.35)', ink: '#241a0a' },
         green: { color: '#6fcf97', soft: 'rgba(111,207,151,0.14)', line: 'rgba(111,207,151,0.35)', ink: '#0c2418' },
         rose: { color: '#f48fb1', soft: 'rgba(244,143,177,0.15)', line: 'rgba(244,143,177,0.35)', ink: '#2b0f1a' },
     };
+
+    // ------------------------------------------------
+    // Contrast: text ON the accent, and accent-coloured text on the page
+    // ------------------------------------------------
+    /** WCAG relative luminance of a #rrggbb colour. */
+    function luminance(hex) {
+        const n = parseInt(String(hex).replace('#', ''), 16);
+        const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => {
+            const c = v / 255;
+            return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    }
+    /** Contrast ratio of two #rrggbb colours, 1 to 21. */
+    function contrast(a, b) {
+        const la = luminance(a), lb = luminance(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    }
+    /** Mix a #rrggbb colour toward black by `t` (0 to 1). */
+    function darken(hex, t) {
+        const n = parseInt(String(hex).replace('#', ''), 16);
+        const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => Math.round(v * (1 - t)));
+        return '#' + ch.map(v => v.toString(16).padStart(2, '0')).join('');
+    }
+    /** A see-through rgba(r,g,b,a) laid over a solid #rrggbb, as a #rrggbb. */
+    function over(rgba, hex) {
+        const m = String(rgba).match(/[\d.]+/g) || [];
+        const alpha = m.length > 3 ? Number(m[3]) : 1;
+        const n = parseInt(String(hex).replace('#', ''), 16);
+        const base = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        const ch = base.map((b, i) => Math.round(Number(m[i] || 0) * alpha + b * (1 - alpha)));
+        return '#' + ch.map(v => v.toString(16).padStart(2, '0')).join('');
+    }
+    // The darkest place accent-coloured words sit in the light theme: an accent-soft
+    // tint (a chosen chip, a supply tile, a pill) over the greyest light surface.
+    const LIGHT_DARKEST_SURFACE = '#f3f3f0';
+    /**
+     * The colours derived from one accent: `ink` for text on it (the accent's own dark
+     * ink or white, whichever reads better: the same in both themes, since the accent
+     * is the same), and `text` for accent-coloured words on the page, darkened in the
+     * light theme until it reaches 4.5:1 on the darkest background it is used on.
+     */
+    function accentColours(a, theme) {
+        const ink = contrast(a.color, a.ink) >= contrast(a.color, '#ffffff') ? a.ink : '#ffffff';
+        let text = a.color;
+        if (theme === 'light') {
+            const bg = over(a.soft, LIGHT_DARKEST_SURFACE);
+            for (let t = 0; t < 0.95 && contrast(text, bg) < 4.6; t += 0.02) text = darken(a.color, t);
+        }
+        return { ink, text };
+    }
 
     const App = {
         page: 'dashboard',
@@ -28,7 +79,9 @@
             html.style.setProperty('--accent', a.color);
             html.style.setProperty('--accent-soft', a.soft);
             html.style.setProperty('--accent-line', a.line);
-            html.style.setProperty('--accent-ink', set.theme === 'light' ? '#ffffff' : a.ink);
+            const c = accentColours(a, set.theme);
+            html.style.setProperty('--accent-ink', c.ink);
+            html.style.setProperty('--accent-text', c.text);
         },
 
         setPage(page) {
@@ -98,6 +151,17 @@
     // ------------------------------------------------
     // Global delegated actions (from rendered views)
     // ------------------------------------------------
+    /**
+     * Home is about one med: it is the selected one, and the level card shows it.
+     * Shared by the Viewing picker and anything else that picks a med on Home.
+     */
+    function viewOnly(s, id) {
+        s.activeMedId = id;
+        s.settings.dashAll = false;
+        s.settings.medLevelScope = id;
+        s.settings.medSubstances = [];
+    }
+
     function bindActions() {
         const S = () => window.Store;
         const V = window.Views;
@@ -114,10 +178,17 @@
 
             switch (act) {
                 case 'select-med':
-                case 'select-med-page':
+                    // picking a med on Home is the same as choosing it in Viewing
                     V.local.historyAllMeds = false;
                     V.local.historyPage = 0;
-                    S().update(s => { s.activeMedId = id; s.settings.dashAll = false; });
+                    S().update(s => viewOnly(s, id));
+                    break;
+                case 'select-med-page':
+                    // History and the Meds page pick the same med Home views, so the
+                    // level card follows too (one rule: viewOnly)
+                    V.local.historyAllMeds = false;
+                    V.local.historyPage = 0;
+                    S().update(s => viewOnly(s, id));
                     break;
                 case 'history-all':
                     V.local.historyAllMeds = true;
@@ -132,8 +203,8 @@
                     S().update(s => { s.settings.dashAll = true; });
                     break;
                 case 'log-entry-for':
-                    S().update(s => { s.activeMedId = id; }, { silent: true });
-                    M.logDose();
+                    // the form for that med; which med Home is viewing does not change
+                    M.logDose(null, { medId: id });
                     break;
                 case 'add-med': M.addMed(); break;
                 case 'add-containers': M.addContainers(); break;
@@ -180,11 +251,25 @@
                     const dose = parseFloat(el.dataset.dose);
                     V.local.pickingNextDose = false;
                     S().update(s => {
-                        const m = s.meds.find(x => x.id === s.activeMedId);
+                        const m = s.meds.find(x => x.id === (id || s.activeMedId));
                         if (m) m.preferredNextDose = dose;
                     });
                     break;
                 }
+                case 'level-details':
+                    V.local.levelDetails = !V.local.levelDetails;
+                    App.render();
+                    break;
+                case 'weight-open': {
+                    const open = V.local.weightOpen != null ? V.local.weightOpen
+                        : window.HomeCards.weightMode(S().state.settings) === 'full';
+                    V.local.weightOpen = !open;
+                    App.render();
+                    break;
+                }
+                case 'med-proj':
+                    S().update(s => { s.settings.medProjection = 'auto'; });
+                    break;
                 case 'weight-range':
                     S().update(s => { s.settings.weightRange = el.dataset.range; });
                     break;
@@ -486,10 +571,35 @@
             }
         });
 
-        // exact y-axis step box on the med-level chart
+        // The selects and number boxes on the pages
         document.body.addEventListener('change', e => {
-            const inp = /** @type {HTMLInputElement} */ (
-                /** @type {HTMLElement} */ (e.target).closest('[data-ystep]'));
+            const t = /** @type {HTMLElement} */ (e.target);
+            // Home's Viewing: all meds, or one. Every card follows it, the level card too.
+            const viewing = /** @type {HTMLSelectElement|null} */ (t.closest('[data-viewing]'));
+            if (viewing) {
+                const mid = viewing.value;
+                S().update(s => {
+                    if (!mid) { s.settings.medSubstances = []; s.settings.dashAll = true; s.settings.medLevelScope = 'taking'; return; }
+                    viewOnly(s, mid);
+                });
+                return;
+            }
+            // the level chart's days ahead, in its Options
+            const proj = /** @type {HTMLInputElement|null} */ (t.closest('[data-proj-input]'));
+            if (proj) {
+                const v = parseInt(proj.value);
+                S().update(s => { s.settings.medProjection = isNaN(v) ? 'auto' : Math.max(0, Math.min(365, v)); });
+                return;
+            }
+            // History's rows per page, on its pager
+            const size = /** @type {HTMLSelectElement|null} */ (t.closest('[data-history-size]'));
+            if (size) {
+                V.local.historyPage = 0;
+                S().update(s => { s.settings.historyPageSize = Number(size.value) || 20; });
+                return;
+            }
+            // exact y-axis step box on the med-level chart
+            const inp = /** @type {HTMLInputElement} */ (t.closest('[data-ystep]'));
             if (!inp) return;
             const v = parseFloat(inp.value);
             S().update(s => {
@@ -510,6 +620,7 @@
         wire('settingsBtn', () => window.Modals.settingsDrawer());
         wire('settingsBtnMobile', () => window.Modals.settingsDrawer());
         wire('navLog', () => window.Modals.logSheet());
+        wire('navLogDesk', () => window.Modals.logSheet());
         wire('themeBtn', () => {
             window.Store.update(s => { s.settings.theme = s.settings.theme === 'dark' ? 'light' : 'dark'; });
             App.applyTheme();
@@ -583,8 +694,29 @@
 
     async function offerOnboardingIfEmpty() {
         if (window.Onboarding.maybeStart()) return;
-        // has data or already onboarded — nothing to do
+        // has data or already onboarded: a device still on the earlier Home is offered
+        // the current one, once
+        offerHomeLayout();
     }
+
+    /**
+     * A device whose Home settings come from the earlier layout (homeLayout 1) keeps
+     * them, and is offered the current layout once: "Use it" applies its three choices,
+     * anything else keeps the device's own. Shown once: the marker moves on either way.
+     */
+    function offerHomeLayout() {
+        const S = window.Store;
+        if (S.state.settings.homeLayout !== 1) return;
+        S.update(s => { s.settings.homeLayout = 2; }, { silent: true });
+        toast('New Home layout available: weight first, calendar and stats grid off (both can be switched on in Settings).', '', {
+            duration: 15000,
+            actions: [
+                { label: 'Use it', primary: true, act: () => S.update(s => { Object.assign(s.settings, S.HOME_LAYOUT); }) },
+                { label: 'Keep mine', act: () => {} },
+            ],
+        });
+    }
+    App.offerHomeLayout = offerHomeLayout;
 
     // flush pending server writes when leaving the page
     // There is deliberately no beforeunload flush here: one that POSTed the whole state straight to

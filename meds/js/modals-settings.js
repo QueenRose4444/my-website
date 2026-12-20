@@ -349,8 +349,6 @@
                         <div class="chip-grp">${chip('timeFormat', '12hr', '12h', set.timeFormat)}${chip('timeFormat', '24hr', '24h', set.timeFormat)}</div></div>
                     <div class="setting-row"><span class="sr-sub">Date</span>
                         <div class="chip-grp">${chip('dateFormat', 'dd/mm/yyyy', 'DD/MM', set.dateFormat)}${chip('dateFormat', 'mm/dd/yyyy', 'MM/DD', set.dateFormat)}${chip('dateFormat', 'yyyy/mm/dd', 'YYYY/MM', set.dateFormat)}</div></div>
-                    <div class="setting-row"><span class="sr-sub">Currency (med prices)</span>
-                        <div class="chip-grp">${['AUD', 'NZD', 'USD', 'CAD', 'GBP', 'EUR'].map(c => chip('currency', c, c, set.currency || 'AUD')).join('')}</div></div>
                     <div class="setting-row"><span class="sr-sub">Week starts</span>
                         <div class="chip-grp">${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
                             .map(dn => chip('weekStart', dn, dn.slice(0, 3), set.weekStart)).join('')}</div></div>
@@ -373,17 +371,6 @@
                                 ? ` ${fit.n === taking.length ? 'All' : 'Most'} of the medications you take are ${escapeHtml(fit.q.label)} ones: <button type="button" class="link" data-set="quickMode" data-val="${escapeHtml(fit.q.id)}">pick ${escapeHtml(fit.q.short)}</button>.`
                                 : '';
                         })()}`} Picking one switches on what it uses and never switches anything off: the switches are below.</div>
-                </div>
-
-                <div class="setting-block" id="presetGroupsBlock">
-                    <div class="sr-label">Medication groups to show when adding</div>
-                    <div class="chip-grp">${(() => {
-                        const shown = D.presetGroupsFor(set).shown;
-                        return D.presetCategories().map(c => `<button type="button" class="chip sm ${shown.includes(c) ? 'active' : ''}" data-preset-group="${escapeHtml(c)}" aria-pressed="${shown.includes(c)}">${escapeHtml(c)}</button>`).join('');
-                    })()}</div>
-                    <div class="dim-sm" style="margin-top:8px">Hidden groups are still found by search, the Jump list and “Show all groups”.</div>
-                    <div class="setting-row" style="margin-top:8px"><span class="sr-sub">Group chips under Jump (a row of one-tap shortcuts)</span>
-                        <div class="toggle ${set.presetChipRow === true ? 'on' : ''}" data-toggle="presetChipRow"></div></div>
                 </div>
 
                 <div class="setting-block">
@@ -468,31 +455,28 @@
                     </div>` : ''}
                 </div>
 
-                <div class="setting-block">
-                    <div class="sr-label">Dashboard layout</div>
-                    <div class="setting-row"><span class="sr-sub">Chart order</span>
-                        <div class="chip-grp">${chip('chartOrder', 'level-first', 'Med level first', set.chartOrder)}${chip('chartOrder', 'weight-first', 'Weight first', set.chartOrder)}</div></div>
-                    <div class="setting-row"><span class="sr-sub">Med level chart</span><div class="toggle ${set.showMedLevel ? 'on' : ''}" data-toggle="showMedLevel"></div></div>
-                    <div class="setting-row"><span class="sr-sub">Weight chart</span><div class="toggle ${set.showWeight ? 'on' : ''}" data-toggle="showWeight"></div></div>
+                <div class="setting-block" id="homeScreenBlock">
+                    <div class="sr-label">Home screen</div>
+                    <div class="dim-sm" style="margin-bottom:6px">The layout choices here are for this device.</div>
+                    <div class="setting-row"><span class="sr-sub">Comes first</span>
+                        <div class="chip-grp">${chip('chartOrder', 'weight-first', 'Weight', set.chartOrder === 'level-first' ? 'level-first' : 'weight-first')}${chip('chartOrder', 'level-first', 'Med level', set.chartOrder === 'level-first' ? 'level-first' : 'weight-first')}</div></div>
+                    <div class="setting-row"><span class="sr-sub">Med level card</span><div class="toggle ${set.showMedLevel ? 'on' : ''}" data-toggle="showMedLevel"></div></div>
+                    ${set.showMedLevel ? `<div class="setting-row" id="homeLevelsRow"><span class="sr-sub">Levels on Home</span>
+                        <div class="chip-grp">${chip('homeLevels', '', 'Auto (by screen width)', set.homeLevels || '')}${chip('homeLevels', 'mini', 'Mini lines', set.homeLevels || '')}${chip('homeLevels', 'full', 'Full chart', set.homeLevels || '')}</div></div>` : ''}
+                    <div class="setting-row"><span class="sr-sub">Weight trend</span><div class="toggle ${set.showWeight ? 'on' : ''}" data-toggle="showWeight"></div></div>
+                    ${set.showWeight ? `<div class="setting-row" id="homeWeightRow"><span class="sr-sub">Weight on Home</span>
+                        <div class="chip-grp">${chip('homeWeight', '', 'Auto (by screen width)', set.homeWeight || '')}${chip('homeWeight', 'spark', 'Trend line', set.homeWeight || '')}${chip('homeWeight', 'full', 'Full chart', set.homeWeight || '')}</div></div>` : ''}
                     <div class="setting-row"><span class="sr-sub">Calendar</span><div class="toggle ${set.showCalendar ? 'on' : ''}" data-toggle="showCalendar"></div></div>
                     <div class="setting-row"><span class="sr-sub">Stats grid</span><div class="toggle ${set.showStats ? 'on' : ''}" data-toggle="showStats"></div></div>
+                    <div class="setting-row"><span class="sr-sub">All-meds table, when viewing all meds</span><div class="toggle ${set.showOverview ? 'on' : ''}" data-toggle="showOverview"></div></div>
                     <div class="setting-row"><span class="sr-sub">Due now list</span><div class="toggle ${set.dueNowList !== false ? 'on' : ''}" data-toggle="dueNowList"></div></div>
                     ${set.dueNowList !== false ? `<div class="setting-row"><span class="sr-sub">List a dose before it is due</span>
                         <div class="chip-grp">${window.DueNow.LEAD_CHOICES.map(n => chip('dueSoonMin', String(n),
                             n === 0 ? 'Not before' : n === 60 ? '1 hour' : n + ' min', String(window.DueNow.config(set).leadMin))).join('')}</div></div>
-                    <div class="setting-row"><span class="sr-sub">The button that comes first logs</span>
+                    <div class="setting-row"><span class="sr-sub">A due dose's button logs</span>
                         <div class="chip-grp">${chip('reminderTakenAt', 'due', 'the time it was due', window.DueNow.config(set).takenAt)}${
                             chip('reminderTakenAt', 'tap', 'the time I press', window.DueNow.config(set).takenAt)}</div></div>
-                    <div class="dim-sm">A dose that is due gets one button per time, each showing the time it logs (“Took it at 9:00 AM”, “Taking it now”), plus Other time… and Skip, on the dashboard and in the Log sheet. This choice only sets which comes first, what “All taken” logs, and what a reminder's Taken logs. A dose that is not due yet is logged at the time you press.</div>` : ''}
-                    <div class="setting-row"><span class="sr-sub">Med graph: days ahead</span>
-                        <span style="display:inline-flex;gap:6px;align-items:center">
-                            <button class="chip ${set.medProjection === 'auto' || set.medProjection == null ? 'active' : ''}" data-act="proj-auto">Auto</button>
-                            <input class="setting-input" style="width:70px" type="number" min="0" max="365" data-proj
-                                value="${set.medProjection !== 'auto' && set.medProjection != null ? set.medProjection : ''}" placeholder="auto">
-                        </span></div>
-                    <div class="setting-row"><span class="sr-sub">History: rows per page</span>
-                        <div class="chip-grp">${['10', '20', '30', '50', '100'].map(v =>
-                            chip('historyPageSize', v, v, String(set.historyPageSize || 20))).join('')}</div></div>
+                    <div class="dim-sm">The button says the time it logs. The ⋯ beside it has the other time, Other time… and Skip. This also sets what “All taken” and a reminder's Taken log.</div>` : ''}
                 </div>
 
                 <div class="setting-block" id="periodsBlock">
@@ -624,18 +608,6 @@
             }])));
             const periodReset = $('[data-act="period-reset"]', drawer);
             if (periodReset) periodReset.addEventListener('click', () => savePeriods(() => D.DEFAULT_PERIODS.map(p => Object.assign({}, p))));
-            $$('[data-preset-group]', drawer).forEach(b => b.addEventListener('click', () => {
-                S.update(s => {
-                    const all = D.presetCategories();
-                    const cur = D.presetGroupsFor(s.settings).shown.slice();
-                    const i = cur.indexOf(b.dataset.presetGroup);
-                    if (i >= 0) cur.splice(i, 1); else cur.push(b.dataset.presetGroup);
-                    // all ticked, or none: the same as never choosing, so every group is listed
-                    // (an empty list, not a deleted key, so the change syncs to other devices)
-                    s.settings.presetGroups = cur.length && cur.length < all.length ? all.filter(c => cur.includes(c)) : [];
-                });
-                render();
-            }));
             $$('[data-set]', drawer).forEach(b => b.addEventListener('click', () => {
                 const key = b.dataset.set;
                 let val = b.dataset.val;
@@ -693,17 +665,6 @@
                     } else s.settings[key] = v;
                 });
             }));
-            const projAuto = $('[data-act="proj-auto"]', drawer);
-            if (projAuto) projAuto.addEventListener('click', () => {
-                S.update(s => { s.settings.medProjection = 'auto'; });
-                render();
-            });
-            const projInput = $('[data-proj]', drawer);
-            if (projInput) projInput.addEventListener('change', () => {
-                const v = parseInt(projInput.value);
-                S.update(s => { s.settings.medProjection = isNaN(v) ? 'auto' : Math.max(0, Math.min(365, v)); });
-                render();
-            });
             // locations
             $$('[data-loc-up]', drawer).forEach(b => b.addEventListener('click', () => {
                 const i = parseInt(b.dataset.locUp);

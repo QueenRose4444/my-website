@@ -531,7 +531,7 @@
                         fill="var(--bg)" stroke="${series[0].color}" stroke-width="2"/>
                     <text x="${(anchorEnd ? cx - 8 : cx + 8).toFixed(1)}" y="${(cy - 8).toFixed(1)}"
                         text-anchor="${anchorEnd ? 'end' : 'start'}" font-size="${tickFont}"
-                        fill="var(--text-2)" font-family="var(--font-mono)">${escapeHtml(label)}</text>`;
+                        fill="var(--text-2)" font-family="var(--font-sans)">${escapeHtml(label)}</text>`;
             }
 
             // legend only when comparing meds, and not when the levels table under the
@@ -554,9 +554,9 @@
                 <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
                     <defs>${defsHtml}</defs>
                     ${gridHtml}${xTickHtml}
-                    ${axisLabel ? `<text class="ml-axis-unit" x="4" y="${PAD.t - 8}" text-anchor="start" font-size="${tickFont}" fill="var(--text-3)" font-family="var(--font-mono)">${escapeHtml(axisLabel)}</text>` : ''}
+                    ${axisLabel ? `<text class="ml-axis-unit" x="4" y="${PAD.t - 8}" text-anchor="start" font-size="${tickFont}" fill="var(--text-3)" font-family="var(--font-sans)">${escapeHtml(axisLabel)}</text>` : ''}
                     ${now >= startTs && now <= endTs ? `<line class="now-line" x1="${x(now)}" x2="${x(now)}" y1="${PAD.t}" y2="${PAD.t + innerH}" stroke="var(--text-3)" stroke-dasharray="3 4" stroke-width="1"/>
-                    <text x="${x(now)}" y="${PAD.t - 8}" text-anchor="middle" font-size="${tickFont}" fill="var(--text-3)" font-family="var(--font-mono)">now</text>` : ''}
+                    <text x="${x(now)}" y="${PAD.t - 8}" text-anchor="middle" font-size="${tickFont}" fill="var(--text-3)" font-family="var(--font-sans)">now</text>` : ''}
                     ${seriesHtml}
                     ${markerHtml}
                     <g class="hover-g" style="display:none">
@@ -747,7 +747,7 @@
             let goalHtml = '';
             if (goalVal != null && goalVal >= yLo && goalVal <= yHi) {
                 goalHtml = `<line x1="${PAD.l}" x2="${w - PAD.r}" y1="${y(goalVal)}" y2="${y(goalVal)}" stroke="var(--success)" stroke-dasharray="3 4" stroke-width="1"/>
-                    <text x="${w - PAD.r}" y="${y(goalVal) - 4}" text-anchor="end" font-size="${tickFont}" fill="var(--success)" font-family="var(--font-mono)">GOAL ${goalVal.toFixed(1)}</text>`;
+                    <text x="${w - PAD.r}" y="${y(goalVal) - 4}" text-anchor="end" font-size="${tickFont}" fill="var(--success)" font-family="var(--font-sans)">GOAL ${goalVal.toFixed(1)}</text>`;
             }
 
             const dotHtml = data.map((d, i) =>

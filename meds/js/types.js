@@ -62,7 +62,7 @@
  * @property {string} [schedulePeriod]  a Period id: the dose is taken in that period
  *                                      (reminded at its remind-at time) instead of at a
  *                                      clock time
- * @property {{takeWithinDays?:number, minGapDays?:number, text?:string}} [missedDose]
+ * @property {{takeWithinDays?:number|null, minGapDays?:number, text?:string, note?:string, sourceUrl?:string, sourceLabel?:string}} [missedDose]
  *                                      official guidance for a late dose. Absent
  *                                      means "no published advice", and the
  *                                      take-or-skip fallback is half the interval

@@ -118,7 +118,7 @@
                         <div class="chip-grp" id="obGroups">
                             ${D.presetCategories().map(c => `<button type="button" class="chip sm ${groupsNow().includes(c) ? 'active' : ''}" data-group="${escapeHtml(c)}" aria-pressed="${groupsNow().includes(c)}">${escapeHtml(c)}</button>`).join('')}
                         </div>
-                        <div class="dim-sm" style="margin-top:6px">The others are still found by search and by “Show all groups”. Change this in Settings any time.</div>
+                        <div class="dim-sm" style="margin-top:6px">The others are still found by search and by “Show all groups”. Change this any time in Add medication, under Jump › Show groups…</div>
                     </div>`;
             }
 

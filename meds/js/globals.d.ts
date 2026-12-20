@@ -45,6 +45,8 @@ declare global {
         UI: any;
         /** charts.js — hand-rolled SVG charts. */
         Charts: any;
+        /** home-cards.js — the Viewing control, weight card, level lines and supply list on Home. */
+        HomeCards: any;
         /** views.js — every rendered page. */
         Views: any;
         /** The five modals-*.js files, which all assign into this one object. */

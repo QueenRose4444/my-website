@@ -14,6 +14,14 @@
     // ------------------------------------------------
     // Add containers to supply
     // ------------------------------------------------
+    // The currency is picked beside a price (Add to supply, Edit supply) and kept as
+    // the setting, so every price shown uses it.
+    const CURRENCIES = ['AUD', 'NZD', 'USD', 'CAD', 'GBP', 'EUR'];
+    function currencySelectHtml(id, cur) {
+        return `<select id="${id}" aria-label="Currency">${(CURRENCIES.includes(cur) ? CURRENCIES : CURRENCIES.concat(cur)).map(c =>
+            `<option value="${escapeHtml(c)}"${c === cur ? ' selected' : ''}>${escapeHtml(c)}</option>`).join('')}</select>`;
+    }
+
     function addContainers(medOverride) {
         const S = Store();
         const med = medOverride || S.activeMed();
@@ -32,6 +40,10 @@
         const lastPriced = S.medContainers(med.id).filter(p => D.priceOf(p) != null)
             .sort((a, b) => String(b.acquiredDate || '').localeCompare(String(a.acquiredDate || '')))[0];
         const lastPackPrice = lastPriced ? Math.round(D.priceOf(lastPriced) * pkgContainers * 100) / 100 : null;
+        const curNow = S.state.settings.currency || 'AUD';
+        // The package size is asked here and nowhere else: the med keeps the last one as
+        // the default. Open from the start while the med has no supply yet.
+        const firstSupply = !S.medContainers(med.id).length;
 
         openModal({
             title: 'Add to supply',
@@ -48,19 +60,24 @@
                     <div class="field nomb"><label>Note (optional)</label><input id="penNote" placeholder="e.g. pharmacy / batch / refill #2"></div>
                 </div>
                 <div class="field">
-                    <label for="penPrice">Price paid for this package (optional, ${escapeHtml(S.state.settings.currency || 'AUD')}; 0 = free)</label>
-                    <input type="number" min="0" step="0.01" inputmode="decimal" id="penPrice" value="${lastPackPrice != null ? lastPackPrice : ''}" placeholder="for cost per dose and per month">
+                    <label for="penPrice">Price paid for this package (optional; 0 = free)</label>
+                    <div class="price-row">
+                        <input type="number" min="0" step="0.01" inputmode="decimal" id="penPrice" value="${lastPackPrice != null ? lastPackPrice : ''}" placeholder="for cost per dose and per month">
+                        ${currencySelectHtml('penCurrency', curNow)}
+                    </div>
                 </div>
                 <div class="field">
                     <label for="penLeft">Already opened? How many ${med.type === 'pill' ? 'tablets' : 'doses'} are left in it (optional)</label>
                     <input type="number" min="0" step="1" id="penLeft" placeholder="leave empty if it is full">
                 </div>
                 <div class="field">
-                    <button class="link no-ml" id="advToggle">↓ adjust package size (rare)</button>
-                    <div class="field-row" id="advRow" style="display:none;margin-top:10px">
+                    <button class="link no-ml" id="advToggle">${firstSupply ? '↑ hide package size' : '↓ package size'}</button>
+                    <div class="field-row" id="advRow" style="${firstSupply ? '' : 'display:none;'}margin-top:10px">
                         <div class="field nomb"><label>${(() => { const w = D.containerPlural(med, 2); return w.charAt(0).toUpperCase() + w.slice(1); })()} in this package</label><input type="number" min="1" id="containerCount" value="${pkgContainers}"></div>
                         <div class="field nomb"><label>${med.type === 'pill' ? 'Tablets' : 'Doses'} per ${D.containerName(med)}</label><input type="number" min="1" id="containerCap" value="${med.penCapacity}"></div>
                     </div>
+                    <label class="check-line usual-pack" id="usualPackRow" style="${firstSupply ? '' : 'display:none;'}">
+                        <input type="checkbox" id="usualPack"${firstSupply ? ' checked' : ''}> Make this my usual pack size</label>
                 </div>
                 <div class="container-hint" id="penSummary"></div>`,
             footHtml: `
@@ -92,7 +109,9 @@
                     const row = modal.querySelector('#advRow');
                     const show = row.style.display === 'none';
                     row.style.display = show ? '' : 'none';
-                    modal.querySelector('#advToggle').textContent = show ? '↑ hide package overrides' : '↓ adjust package size (rare)';
+                    const usual = /** @type {HTMLElement|null} */ (modal.querySelector('#usualPackRow'));
+                    if (usual) usual.style.display = show ? '' : 'none';
+                    modal.querySelector('#advToggle').textContent = show ? '↑ hide package size' : '↓ package size';
                 });
                 modal.querySelector('#containerCount').addEventListener('input', refresh);
                 modal.querySelector('#containerCap').addEventListener('input', refresh);
@@ -107,7 +126,22 @@
                     const pkgPrice = priceRaw === '' ? null : Math.max(0, parseFloat(priceRaw));
                     // the package's price, shared between the containers in it
                     const each = pkgPrice == null || !Number.isFinite(pkgPrice) ? null : Math.round(pkgPrice / count * 10000) / 10000;
+                    const currency = /** @type {HTMLSelectElement} */ (modal.querySelector('#penCurrency')).value;
+                    const makeUsual = !!(/** @type {HTMLInputElement|null} */ (modal.querySelector('#usualPack')) || { checked: false }).checked;
                     Store().update(s => {
+                        // the currency is remembered for the next price, wherever it is shown
+                        if (currency && currency !== (s.settings.currency || 'AUD')) s.settings.currency = currency;
+                        // The package size becomes this med's default only when it has none
+                        // yet, or when the person says so: one odd pack changes nothing else.
+                        const m = s.meds.find(x => x.id === med.id);
+                        if (m && (!m.penCapacity || makeUsual) && (cap !== m.penCapacity || count !== (m.pensPerPackage || 1))) {
+                            const prov = Object.assign({}, m._prov || {});
+                            if (cap !== m.penCapacity) prov.penCapacity = 'user';
+                            if (count !== (m.pensPerPackage || 1)) prov.pensPerPackage = 'user';
+                            m.penCapacity = cap;
+                            m.pensPerPackage = count;
+                            m._prov = prov;
+                        }
                         for (let i = 0; i < count; i++) {
                             s.pens.push({
                                 id: uid('container'), medId: med.id, dose, capacity: cap, used: i === 0 ? gone : 0,
@@ -167,8 +201,11 @@
                         <input id="epNote" value="${escapeHtml(raw.note || '')}" placeholder="optional"></div>
                 </div>
                 <div class="field">
-                    <label for="epPrice">Price of this ${escapeHtml(cn)} (optional, ${escapeHtml(S.state.settings.currency || 'AUD')}; 0 = free)</label>
-                    <input type="number" min="0" step="0.01" inputmode="decimal" id="epPrice" value="${D.priceOf(raw) != null ? D.priceOf(raw) : ''}" placeholder="not entered">
+                    <label for="epPrice">Price of this ${escapeHtml(cn)} (optional; 0 = free)</label>
+                    <div class="price-row">
+                        <input type="number" min="0" step="0.01" inputmode="decimal" id="epPrice" value="${D.priceOf(raw) != null ? D.priceOf(raw) : ''}" placeholder="not entered">
+                        ${currencySelectHtml('epCurrency', S.state.settings.currency || 'AUD')}
+                    </div>
                 </div>
                 <div class="chip-grp" style="margin-top:4px">
                     <button class="chip ${markEmpty ? 'active' : ''}" id="epEmpty">Mark as empty / retired</button>
@@ -191,7 +228,10 @@
                     const acquired = modal.querySelector('#epAcquired').value || null;
                     const note = modal.querySelector('#epNote').value.trim();
                     const priceRaw = /** @type {HTMLInputElement} */ (modal.querySelector('#epPrice')).value.trim();
+                    const currency = /** @type {HTMLSelectElement} */ (modal.querySelector('#epCurrency')).value;
                     S.update(s => {
+                        // the currency is the setting every price is shown in
+                        if (currency && currency !== (s.settings.currency || 'AUD')) s.settings.currency = currency;
                         const p = s.pens.find(x => x.id === penId);
                         if (!p) return;
                         if (!isNaN(newDose) && newDose > 0) p.dose = newDose;
@@ -524,19 +564,13 @@
                     <button type="button" class="btn small" id="cmAddTime">+ add time</button>
                 </div>
             </div>
+            </div>
+            <details class="form-group fg-advanced" id="cmPharma">
+                <summary class="fg-title">Pharmacology <span class="dim-sm">— late-dose window, minimum gap, half-life, what it contains</span></summary>
             <div class="field-row">
                 ${durRow('cmLateOk', 'Late dose still OK within (0 = always skip)', m && m.missedDose ? m.missedDose.takeWithinDays : null, '', '0')}
                 ${durRow('cmMinGap', 'Min gap between doses', m && m.missedDose ? m.missedDose.minGapDays : null, '', 'e.g. 3')}
             </div>
-            </div>
-            <div class="form-group"><div class="fg-title">Supply</div>
-            <div class="field-row" id="cmPenRow">
-                <div class="field nomb"><label>Doses per container (container, pack, bottle…)</label><input type="number" id="cmCap" value="${m ? m.penCapacity : 4}"></div>
-                <div class="field nomb"><label>Containers per package</label><input type="number" id="cmPkg" value="${m ? m.pensPerPackage || 1 : 1}"></div>
-            </div>
-            </div>
-            <details class="form-group fg-advanced">
-                <summary class="fg-title">Advanced <span class="dim-sm">— half-life, what it contains, chart</span></summary>
             <div class="field-row">
                 ${durRow('cmHl', 'Half-life (leave empty if unknown)', m ? m.halfLife : null, '', 'unknown')}
                 ${durRow('cmTtp', 'Time to peak (optional)', m && m.timeToPeak ? m.timeToPeak : null, '', '0')}
@@ -551,6 +585,28 @@
                 <div id="cmDoseHl" style="display:${m && m.dose2halfLife ? '' : 'none'}"></div>
             </div>            </details>`;
 
+        // The Jump menu: the page's own menu, not the browser's, so it looks like the rest of the page.
+        const jumpMenuHtml = () => {
+            const g = D.presetGroupsFor(Store().state.settings);
+            const item = c => `<button type="button" class="jump-item" data-jump="${escapeHtml(c)}">${escapeHtml(c)}</button>`;
+            return g.shown.map(item).join('')
+                + (g.hidden.length ? `<div class="jump-sep">Hidden groups</div>${g.hidden.map(item).join('')}` : '')
+                + `<div class="jump-sep"></div><button type="button" class="jump-item jump-groups" id="presetGroupsBtn" data-groups-open
+                    aria-expanded="false" aria-controls="presetGroupsPanel">Show groups…</button>`;
+        };
+        // Which groups of presets are listed. They live here, where they act.
+        const groupsPanelHtml = () => {
+            const set = Store().state.settings;
+            const shown = D.presetGroupsFor(set).shown;
+            return `<div class="sr-sub">Groups to list</div>
+                <div class="chip-grp">${D.presetCategories().map(c => `<button type="button" class="chip sm ${shown.includes(c) ? 'active' : ''}" data-preset-group="${escapeHtml(c)}" aria-pressed="${shown.includes(c)}">${escapeHtml(c)}</button>`).join('')}</div>
+                <div class="dim-sm">Hidden groups are still found by search, the Jump list and “Show all groups”.</div>
+                <div class="setting-row"><span class="sr-sub">Group chips under the search (one-tap shortcuts)</span>
+                    <div class="toggle ${set.presetChipRow === true ? 'on' : ''}" data-toggle="presetChipRow"
+                        role="switch" tabindex="0" aria-checked="${set.presetChipRow === true}" aria-label="Group chips under the search"></div></div>
+                <button type="button" class="btn small ghost" data-groups-done>Done</button>`;
+        };
+
         openModal({
             title: isEdit ? `Edit ${editMed.name}` : 'Add medication',
             sub: isEdit ? 'Changes only affect this account.' : 'Pick a preset or set up something custom.',
@@ -563,24 +619,19 @@
                     </div>
                     <div class="jump-wrap" id="presetJump">
                         <button type="button" class="chip jump-btn" id="presetJumpBtn" aria-haspopup="true" aria-expanded="false">Jump <span class="jump-caret">▾</span></button>
-                        <div class="jump-menu" id="presetJumpMenu" hidden>
-                            ${(() => {
-                                // The page's own menu, not the browser's: it looks like the rest of the page.
-                                const g = D.presetGroupsFor(Store().state.settings);
-                                const item = c => `<button type="button" class="jump-item" data-jump="${escapeHtml(c)}">${escapeHtml(c)}</button>`;
-                                return g.shown.map(item).join('')
-                                    + (g.hidden.length ? `<div class="jump-sep">Hidden groups</div>${g.hidden.map(item).join('')}` : '');
-                            })()}
-                        </div>
+                        <div class="jump-menu" id="presetJumpMenu" hidden>${jumpMenuHtml()}</div>
                     </div>
                 </div>
+                <div class="preset-groups" id="presetGroupsPanel" hidden>${groupsPanelHtml()}</div>
                 <div id="presetWrap">
-                    <div class="field nomb"><input id="presetSearch" placeholder="Search presets…"></div>
+                    <div class="field nomb"><input id="presetSearch" placeholder="Search presets…" aria-label="Search presets" autofocus></div>
                     <div class="chip-scroll" id="presetJumpBar" aria-label="Groups"></div>
                     <div class="preset-grid" id="presetGrid"></div>
                     <div id="presetDetails"></div>
                 </div>`}
-                <div id="customWrap" style="display:${mode === 'custom' || isEdit ? '' : 'none'}">${customFormHtml(editMed)}</div>`,
+                <div id="customWrap" style="display:${mode === 'custom' || isEdit ? '' : 'none'}">${customFormHtml(editMed)}</div>
+                ${isEdit ? '' : `<label class="check-line past-doses"><input type="checkbox" id="amPastDoses">
+                    <span>Already taking it? Add past doses next</span></label>`}`,
             footHtml: `
                 <button class="btn ghost" data-act="cancel">Cancel</button>
                 <button class="btn primary" data-act="save" ${isEdit ? '' : 'disabled'}>${Icons.check} ${isEdit ? 'Save changes' : 'Add medication'}</button>`,
@@ -678,6 +729,18 @@
                 };
                 if (jumpBtn) jumpBtn.addEventListener('click', e => { e.stopPropagation(); setJumpOpen(jumpMenu.hidden); });
                 if (jumpMenu) jumpMenu.addEventListener('click', e => {
+                    // "Show groups…": which groups are listed, folded under the menu
+                    if (e.target.closest('[data-groups-open]')) {
+                        setJumpOpen(false);
+                        const panel = /** @type {HTMLElement|null} */ (modal.querySelector('#presetGroupsPanel'));
+                        if (panel) {
+                            panel.hidden = !panel.hidden;
+                            const gb = modal.querySelector('#presetGroupsBtn');
+                            if (gb) gb.setAttribute('aria-expanded', String(!panel.hidden));
+                            if (!panel.hidden) { const first = /** @type {HTMLElement|null} */ (panel.querySelector('[data-preset-group]')); if (first) first.focus(); }
+                        }
+                        return;
+                    }
                     const b = e.target.closest('[data-jump]');
                     if (!b) return;
                     setJumpOpen(false);
@@ -703,6 +766,56 @@
                 const presetSearch = modal.querySelector('#presetSearch');
                 if (presetSearch) presetSearch.addEventListener('input', () => renderPresets(presetSearch.value));
 
+                // Show groups… (in the Jump menu): which preset groups are listed, and the chip row
+                const groupsPanel = /** @type {HTMLElement|null} */ (modal.querySelector('#presetGroupsPanel'));
+                function hideGroups() {
+                    if (groupsPanel) groupsPanel.hidden = true;
+                    const gb = modal.querySelector('#presetGroupsBtn');
+                    if (gb) gb.setAttribute('aria-expanded', 'false');
+                }
+                if (groupsPanel) {
+                    const redrawGroups = () => {
+                        // keepFocus: the chip or switch just pressed keeps keyboard focus
+                        window.UI.keepFocus(groupsPanel, () => { groupsPanel.innerHTML = groupsPanelHtml(); });
+                        if (jumpMenu) {
+                            jumpMenu.innerHTML = jumpMenuHtml();
+                            const gb = jumpMenu.querySelector('#presetGroupsBtn');
+                            if (gb) gb.setAttribute('aria-expanded', 'true');
+                        }
+                        renderPresets(presetSearch ? presetSearch.value : '');
+                    };
+                    groupsPanel.addEventListener('click', e => {
+                        const t = /** @type {HTMLElement} */ (e.target);
+                        const g = /** @type {HTMLElement|null} */ (t.closest('[data-preset-group]'));
+                        if (g) {
+                            Store().update(s => {
+                                const all = D.presetCategories();
+                                const cur = D.presetGroupsFor(s.settings).shown.slice();
+                                const i = cur.indexOf(g.dataset.presetGroup);
+                                if (i >= 0) cur.splice(i, 1); else cur.push(g.dataset.presetGroup);
+                                // all ticked, or none: the same as never choosing, so every group is
+                                // listed (an empty list, not a deleted key, so the change syncs)
+                                s.settings.presetGroups = cur.length && cur.length < all.length ? all.filter(c => cur.includes(c)) : [];
+                            });
+                            redrawGroups();
+                            return;
+                        }
+                        if (t.closest('[data-groups-done]')) {
+                            groupsPanel.hidden = true;
+                            const gb = modal.querySelector('#presetGroupsBtn');
+                            if (gb) gb.setAttribute('aria-expanded', 'false');
+                            // focus goes back to where the panel was opened from
+                            const jb = /** @type {HTMLElement|null} */ (modal.querySelector('#presetJumpBtn'));
+                            if (jb) jb.focus();
+                            return;
+                        }
+                        if (t.closest('[data-toggle="presetChipRow"]')) {
+                            Store().update(s => { s.settings.presetChipRow = !(s.settings.presetChipRow === true); });
+                            redrawGroups();
+                        }
+                    });
+                }
+
                 const modeChips = modal.querySelector('#modeChips');
                 if (modeChips) modeChips.addEventListener('click', e => {
                     const b = e.target.closest('[data-mode]');
@@ -711,6 +824,8 @@
                     modeChips.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.mode === mode));
                     modal.querySelector('#presetWrap').style.display = mode === 'preset' ? '' : 'none';
                     modal.querySelector('#presetJump').style.display = mode === 'preset' ? '' : 'none';
+                    // the groups panel belongs to the preset list
+                    if (mode !== 'preset') hideGroups();
                     modal.querySelector('#customWrap').style.display = mode === 'custom' ? '' : 'none';
                     refreshSaveState();
                 });
@@ -955,22 +1070,27 @@
                     if (modeChipsEl) modeChipsEl.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.mode === 'custom'));
                     modal.querySelector('#presetWrap').style.display = 'none';
                     modal.querySelector('#presetJump').style.display = 'none';
+                    hideGroups();
                     customWrap.style.display = '';
                     renderCustomForm(Object.assign({}, preset));
                     refreshSaveState();
                 });
 
                 modal.querySelector('[data-act="cancel"]').addEventListener('click', close);
+                // The history estimator is optional: ticked, it opens next (its own ways out
+                // each say what happened); otherwise the toast offers it.
+                const afterAdd = med => {
+                    const past = /** @type {HTMLInputElement|null} */ (modal.querySelector('#amPastDoses'));
+                    if (past && past.checked) { M().backfill(med); return; }
+                    toast(`${med.name} added`, '', { actions: [{ label: 'Add past doses', act: () => M().backfill(med) }] });
+                };
                 saveBtn.addEventListener('click', () => {
                     if (mode === 'preset' && preset) {
                         const id = preset.presetId + '-' + Date.now().toString(36);
                         const med = Object.assign({}, preset, { id });
                         Store().update(s => { s.meds.push(med); s.activeMedId = med.id; });
-                        // no toast here: the history estimator opens next, and each way out
-                        // of it says what happened (one toast, not two at once)
                         close();
-                        // straight into the history estimator — Cancel = just starting
-                        M().backfill(med);
+                        afterAdd(med);
                         return;
                     }
                     const name = modal.querySelector('#cmName').value.trim();
@@ -1003,8 +1123,9 @@
                         // and outvote the half-life of the substance it is linked to.
                         halfLife: durDays('cmHl'),
                         timeToPeak: durDays('cmTtp') || 0,
-                        penCapacity: parseInt(modal.querySelector('#cmCap').value) || 4,
-                        pensPerPackage: parseInt(modal.querySelector('#cmPkg').value) || 1,
+                        // the package size is set in Add to supply, which remembers it on the med
+                        penCapacity: customBase && customBase.penCapacity > 0 ? customBase.penCapacity : 4,
+                        pensPerPackage: customBase && customBase.pensPerPackage > 0 ? customBase.pensPerPackage : 1,
                         unit: modal.querySelector('#cmUnit').value,
                         color: modal.querySelector('#cmColor').value,
                         category: modal.querySelector('#cmCategory').value,
@@ -1093,16 +1214,20 @@
                     // numbers (entered with hour/day/week units, stored in days)
                     const lateOk = durDays('cmLateOk');
                     const minGap = durDays('cmMinGap');
-                    // customBase = whatever the form was rendered from (an edited med
-                    // OR a preset being tweaked before adding) — keep its guidance
-                    if (lateOk != null || minGap != null) {
+                    // customBase = whatever the form was rendered from (an edited med OR a
+                    // preset being tweaked before adding). The two fields start filled from
+                    // it, so what they hold now is the answer: a blank field is no value
+                    // (a blank late window means no guidance; the common rule applies).
+                    // While the late window is the one the guidance came with, its note and
+                    // source stay; a different window is the person's own, so the published
+                    // note and link (which would contradict it) are dropped.
+                    {
                         const base = (customBase && customBase.missedDose) || {};
-                        medPayload.missedDose = Object.assign({}, base, {
-                            takeWithinDays: lateOk != null ? lateOk : (base.takeWithinDays || 0),
-                            minGapDays: minGap != null ? minGap : (base.minGapDays || 1),
-                        });
-                    } else if (customBase && customBase.missedDose) {
-                        medPayload.missedDose = customBase.missedDose;
+                        const baseWin = base.takeWithinDays != null ? Number(base.takeWithinDays) : null;
+                        const sameWin = lateOk == null ? baseWin == null : baseWin != null && Math.abs(lateOk - baseWin) < 1e-6;
+                        const md = Object.assign({}, base, { takeWithinDays: lateOk, minGapDays: minGap });
+                        if (!sameWin) { delete md.note; delete md.sourceUrl; delete md.sourceLabel; }
+                        medPayload.missedDose = md.takeWithinDays == null && md.minGapDays == null && !md.note ? null : md;
                     }
                     // pharmacology extras the form has no fields for ride along too
                     if (customBase) {
@@ -1156,10 +1281,9 @@
                             s.activeMedId = newMed.id;
                         }
                     });
-                    if (isEdit) toast('Medication updated');   // a new med: the estimator's own toast says it
+                    if (isEdit) toast('Medication updated');
                     close();
-                    // straight into the history estimator — Cancel = just starting
-                    if (newMed) M().backfill(newMed);
+                    if (newMed) afterAdd(newMed);
                 });
             },
         });

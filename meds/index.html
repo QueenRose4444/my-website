@@ -19,7 +19,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;450;500;600&family=Geist+Mono:wght@400;450;500&display=swap" rel="stylesheet" />
 
-    <link rel="stylesheet" href="meds.css?v=20261220a">
+    <link rel="stylesheet" href="meds.css?v=20261220b">
     <link rel="canonical" href="https://rosestuffs.org/meds/" />
 </head>
 
@@ -66,6 +66,10 @@
             </nav>
             <div class="topbar-spacer"></div>
             <div class="topbar-right">
+                <button class="btn small primary desktop-log" id="navLogDesk" title="Log a dose, weight or something else">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                    Log
+                </button>
                 <span id="syncDot" class="sync-dot local"></span>
                 <button class="icon-btn" id="themeBtn" title="Toggle theme">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
@@ -106,35 +110,36 @@
     </div>
 
     <!-- shared site auth (AuthManager) -->
-    <script src="/auth.js?v=20261220a"></script>
-    <script src="/sync.js?v=20261220a"></script>
+    <script src="/auth.js?v=20261220b"></script>
+    <script src="/sync.js?v=20261220b"></script>
 
     <!-- CACHE-BUSTING: bump ?v= (and the meds.css one above) on every deploy
          so phones stop serving stale cached JS (old presets, old fixes) -->
-    <script src="js/substances.js?v=20261220a"></script>
-    <script src="js/data.js?v=20261220a"></script>
-    <script src="js/pain.js?v=20261220a"></script>
-    <script src="js/pain-chart.js?v=20261220a"></script>
-    <script src="js/labs.js?v=20261220a"></script>
-    <script src="js/labs-chart.js?v=20261220a"></script>
-    <script src="js/report.js?v=20261220a"></script>
-    <script src="js/pk.js?v=20261220a"></script>
-    <script src="js/store.js?v=20261220a"></script>
-    <script src="js/ui.js?v=20261220a"></script>
-    <script src="js/due-now.js?v=20261220a"></script>
-    <script src="js/charts.js?v=20261220a"></script>
-    <script src="js/views.js?v=20261220a"></script>
-    <script src="js/labs-view.js?v=20261220a"></script>
-    <script src="js/modals-log.js?v=20261220a"></script>
-    <script src="js/modals-med.js?v=20261220a"></script>
-    <script src="js/modals-settings.js?v=20261220a"></script>
-    <script src="js/modals-account.js?v=20261220a"></script>
-    <script src="js/modals-info.js?v=20261220a"></script>
-    <script src="js/modals-pain.js?v=20261220a"></script>
-    <script src="js/modals-labs.js?v=20261220a"></script>
-    <script src="js/onboarding.js?v=20261220a"></script>
-    <script src="js/app.js?v=20261220a"></script>
-    <script src="js/push.js?v=20261220a"></script>
+    <script src="js/substances.js?v=20261220b"></script>
+    <script src="js/data.js?v=20261220b"></script>
+    <script src="js/pain.js?v=20261220b"></script>
+    <script src="js/pain-chart.js?v=20261220b"></script>
+    <script src="js/labs.js?v=20261220b"></script>
+    <script src="js/labs-chart.js?v=20261220b"></script>
+    <script src="js/report.js?v=20261220b"></script>
+    <script src="js/pk.js?v=20261220b"></script>
+    <script src="js/store.js?v=20261220b"></script>
+    <script src="js/ui.js?v=20261220b"></script>
+    <script src="js/due-now.js?v=20261220b"></script>
+    <script src="js/charts.js?v=20261220b"></script>
+    <script src="js/home-cards.js?v=20261220b"></script>
+    <script src="js/views.js?v=20261220b"></script>
+    <script src="js/labs-view.js?v=20261220b"></script>
+    <script src="js/modals-log.js?v=20261220b"></script>
+    <script src="js/modals-med.js?v=20261220b"></script>
+    <script src="js/modals-settings.js?v=20261220b"></script>
+    <script src="js/modals-account.js?v=20261220b"></script>
+    <script src="js/modals-info.js?v=20261220b"></script>
+    <script src="js/modals-pain.js?v=20261220b"></script>
+    <script src="js/modals-labs.js?v=20261220b"></script>
+    <script src="js/onboarding.js?v=20261220b"></script>
+    <script src="js/app.js?v=20261220b"></script>
+    <script src="js/push.js?v=20261220b"></script>
 </body>
 
 </html>

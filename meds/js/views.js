@@ -18,15 +18,18 @@
         penGroups: {},    // supply group collapse: 'medId:dose'|'medId:spent' -> open?
         painRange: 30,    // days shown on the pain chart
         painArea: null,   // Pain.areaKey of the area the chart is filtered to, or null for all
+        levelDetails: false, // Home's level card opened to the full chart (Details)
+        weightOpen: null,    // Home's weight card: true chart, false line, null = the setting
     };
 
     // ------------------------------------------------
     // derived data for the active med
     // ------------------------------------------------
-    function derive() {
+    /** @param {Med} [forMed] a med other than the one selected (the Next line's details) */
+    function derive(forMed) {
         const Store = window.Store;
         const s = Store.state;
-        const med = Store.activeMed();
+        const med = forMed || Store.activeMed();
         const doseLog = med ? Store.medDoses(med.id) : [];
         const containers = med ? Store.medContainers(med.id) : [];
         const isInjection = med ? (!med.type || med.type === 'injection') : false;
@@ -37,7 +40,9 @@
         // dose, and therefore no overdue banner, no countdown and no "take it now"
         // advice. Everything downstream already handles a null prediction, because
         // that is also what a med with no history looks like.
-        const nextDose = (med && !med.stoppedAt) ? D.predictNextDose(med, Store.scheduleDoses(med.id), s.settings) : null;
+        // the slot Due now shows (moved past missed ones to today's), so the card, the
+        // list, the Log sheet and the form agree on what is due and what is late
+        const nextDose = (med && !med.stoppedAt) ? window.DueNow.slotNd(med) : null;
         const targetDose = med ? (med.preferredNextDose != null ? med.preferredNextDose : (lastEntry ? lastEntry.dose : null)) : null;
 
         const inProgressCandidates = containers.filter(p => p.openedDate && p.used < p.capacity - 0.001 && !p.exhaustedDate);
@@ -133,7 +138,7 @@
             const log = Store.medDoses(m.id);
             if (!log.length) return '';
             const stopped = !!m.stoppedAt;
-            const nd = stopped ? null : D.predictNextDose(m, Store.scheduleDoses(m.id), set);
+            const nd = stopped ? null : window.DueNow.slotNd(m);
             const now = D.medLevelAt(log, m, Date.now());
             // A next dose already due: "until the next dose" is over, so there is no peak
             // or low ahead to show, only the level now (the same three numbers otherwise).
@@ -189,7 +194,7 @@
         const rows = liveMeds.map(m => {
             const doseLog = Store.medDoses(m.id);
             const containers = Store.medContainers(m.id);
-            const nd = D.predictNextDose(m, Store.scheduleDoses(m.id), set);
+            const nd = window.DueNow.slotNd(m);
             const late = nd ? D.lateDoseStatus(m, nd) : null;
             const level = D.medLevelAt(doseLog, m, Date.now());
             const ext = doseLog.length ? D.levelExtremes(doseLog, m, nd ? new Date(nd.date).getTime() : null) : null;
@@ -283,7 +288,7 @@
 
         const dosePicker = local.pickingNextDose ? `
             <div class="chip-grp" style="margin-top:6px;gap:4px">
-                ${d.med.doses.map(x => `<button class="chip sm ${nd && nd.dose === x ? 'active' : ''}" data-action="set-next-dose" data-dose="${x}">${x}${escapeHtml(d.med.unit)}</button>`).join('')}
+                ${d.med.doses.map(x => `<button class="chip sm ${nd && nd.dose === x ? 'active' : ''}" data-action="set-next-dose" data-id="${escapeHtml(d.med.id)}" data-dose="${x}">${x}${escapeHtml(d.med.unit)}</button>`).join('')}
             </div>` : (nd ? `
             <div class="v">${escapeHtml(D.fmtDoseCount(d.med, nd.dose, d.containers))} · ${D.fmtDateShort(nd.date)}</div>
             ${locOn && nd.location ? `<div class="vsub">${escapeHtml(nd.location)}</div>` : ''}` : `<div class="v dim">${stopped ? 'not taking' : '—'}</div>`);
@@ -311,19 +316,8 @@
                         ? ` · usually ${(nd.usualSlots || nd.usualTimes.map(t => ({ time: t })))
                             .map(sl => D.slotLabel(sl, set)).join(' / ')}${nd.scheduleSource === 'auto' ? ' (detected)' : ''}`
                         : '');
-                let lateHtml = '';
-                if (late) {
-                    const days = late.daysLate < 1.5 ? `${Math.round(late.daysLate * 24)} h` : `${Math.round(late.daysLate)} days`;
-                    const info = late.info;
-                    const advice = late.action === 'take'
-                        ? `Official guidance: it's OK to take it now${info && info.takeWithinDays ? ` (within ${D.fmtDur(info.takeWithinDays)})` : ''}, then continue your usual schedule.`
-                        : (info ? info.note : 'This late, it\'s usually best to skip to your next scheduled dose.');
-                    lateHtml = `<div class="container-hint warn late-hint">
-                        <div><strong>${days} overdue.</strong> ${escapeHtml(advice)}
-                        ${info && info.sourceUrl ? ` <a class="src-link" href="${escapeHtml(window.UI.safeUrl(info.sourceUrl))}" target="_blank" rel="noopener">Source: ${escapeHtml(info.sourceLabel || 'official guidance')} ↗</a>` : ''}
-                        <span class="disclaimer">We're not doctors — check the source or ask your pharmacist.</span></div>
-                    </div>`;
-                }
+                // what the missed-dose guidance says to do (shared with the Due now rows)
+                const lateHtml = window.DueNow.lateHintHtml(d.med, late);
                 // multi-daily meds: the TIME is the headline, the day is secondary
                 const multiDaily = (d.med.frequency || 7) < 0.95;
                 // With an anchor the NAME is the headline — "Before bed" is what the user
@@ -403,36 +397,10 @@
         </div>`;
     }
 
-    function weightCardHtml(d) {
-        const set = d.s.settings;
-        const unit = set.weightUnit;
-        return `<div class="card">
-            <div class="card-head">
-                <div class="card-title">Current weight</div>
-                ${d.goalKg != null ? `<span class="pill"><span class="pill-dot" style="background:var(--success)"></span>${d.progress.toFixed(0)}%</span>` : ''}
-            </div>
-            <div class="stat-value lg">${d.latest ? D.fmtWeight(d.latest.kg, unit) : '—'}<span class="unit">${D.unitLabel(unit)}</span></div>
-            ${d.latestStale ? `<div class="dim-sm" data-weight-asof>as of ${D.fmtDateShort(d.latest.timestamp)}</div>` : ''}
-            ${d.latest && d.startKg != null && Math.abs(d.totalChange) > 0.04 ? (() => {
-                const dir = d.changeDir(d.totalChange);
-                const gained = d.totalChange > 0;
-                // colour by whether it moved TOWARD the goal, not by which way it moved;
-                // with no goal set there is nothing to be good or bad about, so stay neutral
-                const tone = dir > 0 ? 'pos' : dir < 0 ? 'neg' : 'neutral';
-                return `<div class="stat-delta ${tone}" style="margin-top:8px">
-                    ${gained ? Icons.arrowUp : Icons.arrowDn} ${D.fmtWeight(Math.abs(d.totalChange), unit, true)} ${gained ? 'gained' : 'lost'}${
-                    d.goalReached ? ' <span class="dim-sm">· goal reached</span>'
-                        : d.toGo != null && d.toGo > 0.04 ? ` <span class="dim-sm">· ${D.fmtWeight(d.toGo, unit, true)} to go</span>` : ''}
-                </div>`;
-            })() : ''}
-            ${d.bmi != null ? `<div class="stat-delta ${d.bmiBand ? d.bmiBand.tone : 'neutral'}" style="margin-top:4px">
-                BMI ${d.bmi.toFixed(1)}${d.bmiBand ? ` <span class="dim-sm">· ${escapeHtml(d.bmiBand.label)}</span>` : ''}
-                <button class="link bmi-info" data-action="bmi-info" title="What BMI does and does not tell you">?</button>
-            </div>` : ''}
-            ${d.goalKg != null && d.startKg != null ? `
-                <div class="progress-track"><div class="progress-fill" style="width:${d.progress}%"></div></div>
-                <div class="progress-ends"><span>${D.fmtWeight(d.startKg, unit, true)}</span><span>goal ${D.fmtWeight(d.goalKg, unit, true)}</span></div>` : ''}
-        </div>`;
+    /** The next-dose details for one med, opened from the Next line under Due now. */
+    function nextDoseHtml(medId) {
+        const med = window.Store.state.meds.find(m => m.id === medId);
+        return med ? nextDoseCardHtml(derive(med)) : '';
     }
 
     function supplyCardHtml(d) {
@@ -788,7 +756,16 @@
         const showMeds = set.medsTrackingEnabled !== false;
         const showPain = !!set.painTrackingEnabled;
 
-        const medRange = set.medRange || 'm';
+        // The level card: mini lines or the chart on Home, or the full chart with all its
+        // controls under Details. Mini or chart is a setting on this device (Settings,
+        // Home screen), by screen width until set.
+        const HC = window.HomeCards;
+        const levelMode = local.levelDetails ? 'details' : HC.levelMode(set);
+        // Home's chart offers three ranges. A saved range it does not offer (set under
+        // Details) is drawn at the nearest of the three there; Details keeps and shows it.
+        const savedRange = set.medRange || 'm';
+        const medRange = levelMode === 'details' ? savedRange
+            : ({ w: 'w', '14': 'w', m: 'm', '3m': '3m', '6m': '3m', y: '3m', all: '3m' }[savedRange] || 'm');
         const projDays = (set.medProjection == null || set.medProjection === 'auto')
             ? (window.Charts.AUTO_PROJ[medRange] != null ? window.Charts.AUTO_PROJ[medRange] : 7)
             : Math.max(0, Number(set.medProjection) || 0);
@@ -872,11 +849,12 @@
                 ? groupCats.includes(rawScope.slice(4)) : rawScope !== 'all' && d.s.meds.some(m => m.id === rawScope))))
                 ? rawScope : SCOPE_TAKING;
         const subScope = subSeriesChips.length === 1 ? subSeriesChips[0] : null;
-        const scopedMeds = subSeriesChips.length ? []
-            : scope === SCOPE_ALL ? d.s.meds
+        // the meds the scope chips pick; a substance selection draws substances instead
+        const productMeds = scope === SCOPE_ALL ? d.s.meds
             : scope === SCOPE_TAKING ? d.s.meds.filter(isTaking)
             : scope.startsWith('cat:') ? d.s.meds.filter(m => medCat(m) === scope.slice(4) && isTaking(m))
             : d.s.meds.filter(m => m.id === scope);
+        const scopedMeds = subSeriesChips.length ? [] : productMeds;
         const scopedSingle = scopedMeds.length === 1 ? scopedMeds[0] : null;
         const density = set.medYDensity || 'auto';
         const hasCustomStep = !!(scopedSingle && scopedSingle.graphStep > 0);
@@ -917,6 +895,12 @@
                             placeholder="step ${escapeHtml(scopedSingle.unit)}" value="${hasCustomStep ? scopedSingle.graphStep : ''}"
                             data-ystep data-id="${escapeHtml(scopedSingle.id)}" title="Exact spacing, e.g. 2 → 0/2/4/6 ${escapeHtml(scopedSingle.unit)}">` : ''}
                     </div>
+                    <div class="chip-grp chart-scope yaxis-ctl" title="How far past now the chart runs">
+                        <span class="yaxis-label">Days ahead</span>
+                        <button class="chip sm ${set.medProjection === 'auto' || set.medProjection == null ? 'active' : ''}" data-action="med-proj" data-val="auto">Auto</button>
+                        <input class="ystep-input ${set.medProjection !== 'auto' && set.medProjection != null ? 'active' : ''}" type="number" min="0" max="365" step="1" inputmode="numeric"
+                            data-proj-input placeholder="days" aria-label="Days ahead" value="${set.medProjection !== 'auto' && set.medProjection != null ? escapeHtml(String(set.medProjection)) : ''}">
+                    </div>
                     <div class="chip-grp chart-scope yaxis-ctl">
                         <span class="yaxis-label">Show</span>
                         <button class="chip sm ${set.medShowDots !== false ? 'active' : ''}" data-action="med-dots" title="Dots along the bottom mark each logged dose">Dots</button>
@@ -926,19 +910,17 @@
                 </div>
             </div>`;
 
-        const medLevelSection = showMeds && set.showMedLevel && d.med ? `
-            <div class="card">
-                <div class="card-head wrap">
-                    <div>
-                        <div class="card-title">Estimated medication level</div>
-                        <div class="chart-sub">${(() => {
+        // The level card: the short lines, the chart, or (Details) the chart with every
+        // range, its scope chips, its options and the table. Which of the first two is
+        // a setting on this device (Settings, Home screen), by screen width until set.
+        const chartSub = `<div class="chart-sub">${(() => {
                             // A substance scope is one line in mg of free base, which is a
                             // different unit from anything on a product's box. Say so, every time.
                             if (subSeriesChips.length > 1) {
                                 return `<span class="dim-sm">${subSeriesChips.length} substances shown</span>
                                     ${subSeriesChips.some(c => c.optIn)
                                         ? '<span class="pill warn sm">includes an estimate that is off by default</span>' : ''}
-                                    ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}`;
+                                    ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in the chart's Options">+${projDays}d ahead</span>` : ''}`;
                             }
                             if (subScope) {
                                 const lvl = window.PK.levelAt(subScope.row, Date.now());
@@ -949,7 +931,7 @@
                                         ? `<span class="pill accent">${subScope.medCount} meds combined</span>`
                                         : subScope.viaConv ? '<span class="pill">converted</span>' : ''}
                                     ${sub.verified ? '' : '<span class="pill warn sm">unsourced</span>'}
-                                    ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}`;
+                                    ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in the chart's Options">+${projDays}d ahead</span>` : ''}`;
                             }
                             // The headline has to describe what the LINES show — that is `scopedMeds`,
                             // set by this chart's own scope chips — not the dashboard's active med.
@@ -975,103 +957,89 @@
                                 return `<span class="tabular-mono big-num">${D.fmtAmount(lvl)}</span>
                                     <span class="dim-sm">${escapeHtml(m.unit)} now${multiMed ? ' (' + escapeHtml(m.name) + ')' : ''}</span>
                                     <span class="pill">half-life ${D.fmtDur(m.halfLife)}${m.dose2halfLife ? ' · per-dose' : ''}</span>
-                                    ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}${predKey}`;
+                                    ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in the chart's Options">+${projDays}d ahead</span>` : ''}${predKey}`;
                             }
                             // several in scope: units may differ, so summing them would be meaningless
                             const hidden = scopedMeds.length - modelled.length;
                             return `<span class="dim-sm">${modelled.length} meds shown${
                                 hidden > 0 ? ` · ${hidden} without a half-life hidden` : ''}</span>
-                                ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in Settings → Dashboard layout">+${projDays}d ahead</span>` : ''}${predKey}`;
-                        })()}</div>
+                                ${projDays > 0 ? `<span class="pill ahead-pill" title="Change in the chart's Options">+${projDays}d ahead</span>` : ''}${predKey}`;
+                        })()}</div>`;
+        const detailsBtn = `<button type="button" class="btn small text" data-action="level-details" aria-expanded="${levelMode === 'details'}">${levelMode === 'details' ? 'Less' : 'Details'}</button>`;
+        // the short lines also show a stopped med while it is still clearing
+        // (one line per med: a substance picked under Details still shows its meds here)
+        const miniMeds = () => {
+            const shown = productMeds.filter(m => D.hasPharmacokinetics(m));
+            if (scope !== SCOPE_TAKING) return shown;
+            const fading = d.s.meds.filter(m => m.stoppedAt && D.hasPharmacokinetics(m)
+                && Date.now() - new Date(m.stoppedAt).getTime() < 5 * (Number(m.halfLife) || 0) * 86400000
+                && window.Store.medDoses(m.id).length);
+            return shown.concat(fading);
+        };
+        const chartHtml = `<div class="chart-wrap" id="medLevelChart" style="height:${{ s: 220, m: 300, l: 400, xl: 520 }[set.medChartHeight || 'm'] || 300}px"></div>`;
+        const medLevelSection = !(showMeds && set.showMedLevel && d.med) ? ''
+            : levelMode === 'mini' ? `
+            <div class="card level-card is-mini" data-home-card="level">
+                <div class="card-head"><div class="card-title">In your system (estimate)</div>${detailsBtn}</div>
+                ${HC.levelMiniHtml(miniMeds(), set)}
+            </div>`
+            : levelMode === 'full' ? `
+            <div class="card level-card is-full" data-home-card="level">
+                <div class="card-head wrap">
+                    <div>
+                        <div class="card-title">Estimated medication level</div>
+                        ${chartSub}
+                    </div>
+                    ${detailsBtn}
+                </div>
+                <div class="range-tabs home-ranges">
+                    ${[['w', 'Week'], ['m', 'Month'], ['3m', '3 months']].map(([k, l]) =>
+                        `<button class="${medRange === k ? 'active' : ''}" data-action="med-range" data-range="${k}">${l}</button>`).join('')}
+                </div>
+                ${chartHtml}
+                ${subSeriesChips.length ? '' : `<div class="lvl-legend">${scopedMeds.filter(m => D.hasPharmacokinetics(m)).map(m =>
+                    `<span><span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>${escapeHtml(m.name)}</span>`).join('')}</div>`}
+            </div>`
+            : `
+            <div class="card level-card is-details" data-home-card="level">
+                <div class="card-head wrap">
+                    <div>
+                        <div class="card-title">Estimated medication level</div>
+                        ${chartSub}
                     </div>
                     <div class="range-tabs">
                         ${[['w', '7d'], ['14', '14d'], ['m', '1M'], ['3m', '3M'], ['6m', '6M'], ['y', '1Y'], ['all', 'All']].map(([k, l]) =>
                             `<button class="${medRange === k ? 'active' : ''}" data-action="med-range" data-range="${k}">${l}</button>`).join('')}
                     </div>
+                    ${detailsBtn}
                 </div>
                 ${scopeChips}
-                <div class="chart-wrap" id="medLevelChart" style="height:${{ s: 220, m: 300, l: 400, xl: 520 }[set.medChartHeight || 'm'] || 300}px"></div>
+                ${chartHtml}
                 ${set.medShowSummary !== false ? levelSummaryHtml(scopedMeds, set) : ''}
-            </div>` : '';
-
-        const weightSection = showWeight && set.showWeight ? `
-            <div class="${set.showCalendar ? 'main-grid' : ''}">
-                <div class="card ${set.showCalendar ? 'chart-card' : ''}">
-                    <div class="card-head wrap">
-                        <div>
-                            <div class="card-title">Weight trend</div>
-                            <div class="chart-sub">
-                                <span class="tabular-mono big-num">${d.latest ? D.fmtWeight(d.latest.kg, set.weightUnit) : '—'}</span>
-                                <span class="dim-sm">${D.unitLabel(set.weightUnit)}</span>
-                                ${Math.abs(d.changeThisWeek) > 0.05 && d.changeDir(d.changeThisWeek) > 0 ? `<span class="pill success">${d.changeThisWeek > 0 ? Icons.arrowUp : Icons.arrowDn} ${D.fmtWeight(Math.abs(d.changeThisWeek), set.weightUnit, true)} this week</span>` : ''}
-                            </div>
-                        </div>
-                        <div class="range-tabs">
-                            ${[['w', '7d'], ['14', '14d'], ['m', '1M'], ['3m', '3M'], ['6m', '6M'], ['y', '1Y'], ['all', 'All']].map(([k, l]) =>
-                                `<button class="${set.weightRange === k ? 'active' : ''}" data-action="weight-range" data-range="${k}">${l}</button>`).join('')}
-                        </div>
-                    </div>
-                    <div class="chart-wrap tall" id="weightChart"></div>
-                </div>
-                ${showMeds && set.showCalendar ? calendarCardHtml(d) : ''}
-            </div>` : (showMeds && set.showCalendar ? `<div class="main-grid">${calendarCardHtml(d)}</div>` : '');
-
-        const sections = set.chartOrder === 'weight-first'
-            ? [weightSection, medLevelSection] : [medLevelSection, weightSection];
-
-        // all-meds overview replaces the single-med hero when selected. Counts the meds
-        // actually being taken: with one live med and three stopped ones, an overview
-        // table of one row is worse than the single-med hero.
-        const allMode = showMeds && window.Store.activeMeds().length > 1 && set.dashAll !== false;
-        const supplyHtml = showMeds ? supplyCardHtml(d) : '';
-        const heroHtml = !showMeds
-            ? (showWeight ? `<div class="hero-grid no-meds">${weightCardHtml(d)}</div>` : '')
-            : allMode
-            ? `<div class="hero-grid ${showWeight ? 'ov-grid' : 'no-weight'}">
-                ${overviewCardHtml(d)}
-                ${showWeight ? weightCardHtml(d) : ''}
-            </div>`
-            : `<div class="hero-grid ${showWeight ? '' : 'no-weight'}${supplyHtml ? '' : ' no-supply'}">
-                ${nextDoseCardHtml(d)}
-                ${showWeight ? weightCardHtml(d) : ''}
-                ${supplyHtml}
             </div>`;
 
+        // Which meds Home is about: all of them, or the one chosen in Viewing. Counts
+        // the meds actually being taken: with one live med and three stopped ones,
+        // "all" would be a list of one.
+        const allMode = showMeds && window.Store.activeMeds().length > 1 && set.dashAll !== false;
+        const weightCard = showWeight ? HC.weightCardHtml(d, local.weightOpen) : '';
+        const ordered = set.chartOrder === 'level-first' ? [medLevelSection, weightCard] : [weightCard, medLevelSection];
+        const supplyHtml = !showMeds ? '' : allMode ? HC.supplyAllHtml() : supplyCardHtml(d);
+        const stoppedView = showMeds && !allMode && d.med && d.med.stoppedAt;
+
         el.innerHTML = `
-            ${showMeds ? medSwitcherHtml(d, true) : ''}
+            ${showMeds ? HC.viewingHtml(d, allMode) : ''}
             ${allMode || !showMeds ? '' : bannerHtml(d)}
-            ${showMeds ? window.DueNow.cardHtml() : ''}
             ${!showMeds && !showWeight && !showPain ? `<div class="card empty"><div class="em-title">Nothing is being tracked</div>
                 <div class="dim-sm">Turn on medications, weight or pain in Settings.</div></div>` : ''}
-            ${heroHtml}
-            <div class="quick-row ${showWeight && showMeds ? '' : 'single'}">
-                ${allMode || !showMeds ? '' : `
-                ${d.med && d.med.stoppedAt
+            ${stoppedView || (showPain && !showMeds) ? `<div class="quick-row single">
+                ${stoppedView
                     // A stopped med is not logged from here, the same as the Log sheet: it
                     // is started again first.
                     ? `<button class="quick-btn" data-action="resume-med" data-id="${escapeHtml(d.med.id)}">
                     <span class="qicon">${Icons.refresh}</span>
-                    <span class="qtext">
-                        <span class="qlabel">Start again</span>
-                        <span class="qsub">${escapeHtml(d.med.name)} is stopped</span>
-                    </span>
-                    <span class="qarrow">${Icons.chevR}</span>
-                </button>`
-                    : `<button class="quick-btn" data-action="log-entry" ${!d.med ? 'disabled' : ''}>
-                    <span class="qicon">${Icons.syringe}</span>
-                    <span class="qtext">
-                        <span class="qlabel">Log ${d.isInjection || !d.med ? 'entry' : 'dose'}</span>
-                        <span class="qsub">${d.med ? escapeHtml(d.med.name) + ' · ' + (d.lastEntry ? 'last: ' + D.dayLabel(d.lastEntry.date).toLowerCase() : 'no doses yet') : 'add a medication first'}</span>
-                    </span>
-                    <span class="qarrow">${Icons.chevR}</span>
-                </button>`}`}
-                ${showWeight ? `
-                <button class="quick-btn" data-action="log-weight">
-                    <span class="qicon">${Icons.scale}</span>
-                    <span class="qtext">
-                        <span class="qlabel">Log weight</span>
-                        <span class="qsub">${d.latest ? 'last: ' + D.fmtWeight(d.latest.kg, set.weightUnit, true) + ' · ' + D.dayLabel(new Date(d.latest.timestamp)).toLowerCase() : 'no weights yet'}</span>
-                    </span>
+                    <span class="qtext"><span class="qlabel">Start again</span>
+                        <span class="qsub">${escapeHtml(d.med.name)} is stopped</span></span>
                     <span class="qarrow">${Icons.chevR}</span>
                 </button>` : ''}
                 ${showPain && !showMeds ? `
@@ -1081,10 +1049,19 @@
                         <span class="qsub">${(d.s.pains || []).length ? (d.s.pains || []).length + ' logged' : 'nothing logged yet'}</span></span>
                     <span class="qarrow">${Icons.chevR}</span>
                 </button>` : ''}
+            </div>` : ''}
+            <div class="home-grid">
+                ${/* what the Next line cannot say: no med yet, the viewed med is stopped, or it has no doses yet */
+                    showMeds && (!d.s.meds.length || stoppedView || (!allMode && d.med && !d.lastEntry)) ? nextDoseCardHtml(d) : ''}
+                ${showMeds ? window.DueNow.cardHtml() : ''}
+                ${ordered[0]}
+                ${painFollowUpHtml(d.s)}
+                ${ordered[1]}
+                ${supplyHtml}
+                ${allMode && set.showOverview ? overviewCardHtml(d) : ''}
+                ${showMeds && set.showCalendar ? calendarCardHtml(d) : ''}
+                ${painTrendHtml(d.s)}
             </div>
-            ${painFollowUpHtml(d.s)}
-            <div class="sections">${sections.filter(Boolean).join('')}</div>
-            ${painTrendHtml(d.s)}
             ${showWeight && set.showStats ? statsGridHtml(d) : ''}`;
 
         const ml = el.querySelector('#medLevelChart');
@@ -1125,8 +1102,8 @@
                 density: set.medYDensity || 'auto',
                 fitMin: !!set.medYFit,
                 showDots: set.medShowDots !== false,
-                // the levels table under the chart names each med with its colour
-                hideLegend: set.medShowSummary !== false && scopedMeds.length > 0,
+                // the levels table (Details) or the names under the chart (Home) say the colours
+                hideLegend: scopedMeds.length > 0 && !subSeriesChips.length && (levelMode === 'full' || set.medShowSummary !== false),
                 settings: set,
                 emptyText: !subSeriesChips.length && !scopedMeds.length
                     ? ['Nothing being taken here', 'Pick All to see stopped meds'] : null,
@@ -1176,7 +1153,8 @@
         const doseRows = skipRows.length
             ? doseLog.concat(skipRows).sort((a, b) => b.timestamp - a.timestamp) : doseLog;
 
-        // pagination — page size lives in Settings; page resets on tab/med switch
+        // pagination — the page size is chosen on the pager ("Show 20"); the page resets
+        // on a tab or med switch
         const pageSize = Math.max(5, Number(set.historyPageSize) || 20);
         const paginate = arr => {
             const pages = Math.max(1, Math.ceil(arr.length / pageSize));
@@ -1184,12 +1162,17 @@
             local.historyPage = p;
             return { rows: arr.slice(p * pageSize, (p + 1) * pageSize), pages, p, total: arr.length, start: p * pageSize };
         };
+        const SIZES = [10, 20, 30, 50, 100];
+        const sizeHtml = `<label class="pager-size">Show <select data-history-size aria-label="Rows per page">${
+            (SIZES.includes(pageSize) ? SIZES : SIZES.concat(pageSize).sort((a, b) => a - b)).map(n =>
+                `<option value="${n}"${n === pageSize ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`;
         const pagerHtml = pg => pg.pages > 1 ? `
             <div class="pager">
                 <button class="btn small ghost" data-action="history-page" data-dir="-1" ${pg.p === 0 ? 'disabled' : ''}>${Icons.chevL} Prev</button>
                 <span class="pager-info">${pg.start + 1}–${Math.min(pg.total, pg.start + pageSize)} of ${pg.total}</span>
+                ${sizeHtml}
                 <button class="btn small ghost" data-action="history-page" data-dir="1" ${pg.p >= pg.pages - 1 ? 'disabled' : ''}>Next ${Icons.chevR}</button>
-            </div>` : '';
+            </div>` : pg.total > SIZES[0] ? `<div class="pager"><span class="pager-info">${pg.total} rows</span>${sizeHtml}</div>` : '';
         const medCell = x => {
             const m = medById[x.medId];
             return `<td class="med-cell"><span class="ml-dot" style="background:${escapeHtml((m && m.color) || '#5fc8c8')}"></span>${escapeHtml(m ? m.name : '—')}</td>`;
@@ -1324,7 +1307,7 @@
         const switcher = `<div class="med-switcher">
             ${multiMed ? `<button class="med-pill ${allMeds ? 'active' : ''}" data-action="history-all">All meds</button>` : ''}
             ${d.s.meds.map(m => `
-                <button class="med-pill ${!allMeds && m.id === d.s.activeMedId ? 'active' : ''}" data-action="select-med" data-id="${escapeHtml(m.id)}">
+                <button class="med-pill ${!allMeds && m.id === d.s.activeMedId ? 'active' : ''}" data-action="select-med-page" data-id="${escapeHtml(m.id)}">
                     <span class="pill-swatch" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>${escapeHtml(m.name)}
                 </button>`).join('')}
         </div>`;
@@ -1336,6 +1319,7 @@
                 ${d.s.settings.weightTrackingEnabled !== false ? `<button class="med-pill ${tab === 'weights' ? 'active' : ''}" data-action="history-tab" data-tab="weights">${Icons.scale} Weights (${weights.length})</button>` : ''}
                 ${d.s.settings.painTrackingEnabled ? `<button class="med-pill ${tab === 'pains' ? 'active' : ''}" data-action="history-tab" data-tab="pains">${Icons.pain} Pain (${(d.s.pains || []).length})</button>` : ''}
                 ${showMeds && (allMeds || d.med) ? `<button class="med-pill ${tab === 'pens' ? 'active' : ''}" data-action="history-tab" data-tab="pens">${Icons.container} Supply (${allPens.length})</button>` : ''}
+                ${showMeds ? `<button class="med-pill cal-link" data-action="goto-calendar" aria-label="Open the calendar">${Icons.calendar} Calendar</button>` : ''}
             </div>
             ${body}`;
     }
@@ -1685,5 +1669,5 @@
                 </div>` : ''}`;
     }
 
-    window.Views = { local, derive, renderDashboard, renderHistory, renderCalendar, renderMeds };
+    window.Views = { local, derive, renderDashboard, renderHistory, renderCalendar, renderMeds, nextDoseHtml };
 })();
