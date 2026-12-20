@@ -58,15 +58,29 @@
         // dose of a missed earlier slot.
         const ndForDefault = !initial ? D.predictNextDose(med, D.withSkips(doseLog, S.state.skips, med.id), set) : null;
         const slotNd = !initial ? (slotOf(med) || ndForDefault) : null;
+        // prefill.dose: a given dose (a reminder's), when it is one of the med's doses
         let dose = initial ? initial.dose
+            : prefill && med.doses.includes(Number(prefill.dose)) ? Number(prefill.dose)
             : (slotNd && slotNd.dose != null ? slotNd.dose
                 : (med.preferredNextDose != null ? med.preferredNextDose : (lastEntry ? lastEntry.dose : med.doses[0])));
         // A word about timing, for a dose being taken about now: a scheduled dose that
         // is not due yet may still be logged (it moves the next one after it), and an
         // overdue one carries its missed-dose guidance. Worked out again whenever the
         // form's date or time changes (see onMount); a past time gets neither.
+        // prefill.late: a reminder's Taken pressed at prefill.at was too late to log in
+        // one press; while the form still says that time, the warning is shown as of
+        // that press, however long ago it was, for the reminder's own dose
+        // (prefill.slotTs, when it was due), else the one that was due at the press.
+        const pressed = !initial && prefill && prefill.late && Number(prefill.at) > 0 ? Number(prefill.at) : 0;
         const timingHtml = at => {
-            if (initial || D.isPRN(med) || med.stoppedAt || !slotNd) return '';
+            if (initial || D.isPRN(med) || med.stoppedAt) return '';
+            if (pressed && window.DueNow && Math.floor(at / 60000) === Math.floor(pressed / 60000)) {
+                const nd = Number(prefill.slotTs) > 0 ? { date: new Date(Number(prefill.slotTs)) }
+                    : window.DueNow.slotNd(med, pressed) || slotNd;
+                const late = nd && pressed >= new Date(nd.date).getTime() ? D.lateDoseStatus(med, nd, pressed) : null;
+                return window.DueNow.lateHintHtml(med, late);
+            }
+            if (!slotNd) return '';
             const ts = new Date(slotNd.date).getTime(), now = Date.now();
             if (!Number.isFinite(ts) || at < now - 30 * 60000) return '';
             const lead = window.DueNow ? window.DueNow.config(set).leadMin : 60;
@@ -225,7 +239,7 @@
             // The warnings come first, where they are seen before the dose is chosen:
             // timing (overdue, not due yet), then a daily limit or a minimum gap. They
             // warn; the dose is always saved.
-            bodyHtml: `<div id="doseTiming">${timingHtml(initial ? 0 : (prefill && prefill.date ? 0 : Date.now()))}</div>
+            bodyHtml: `<div id="doseTiming">${timingHtml(initial ? 0 : (prefill && prefill.date ? Number(prefill.at) || 0 : Date.now()))}</div>
                 <div id="ceilingPanel">${ceilingPanelHtml()}</div>
                 <div class="field">
                     <label>Dose (${escapeHtml(med.unit)})</label>
@@ -334,6 +348,9 @@
                             location: locOn ? loc : null,
                             penId: usePenId || null,
                             ...(note && note.trim() ? { note: note.trim() } : {}),
+                            // the reminder this answers (opened from its Taken): its
+                            // repeats and pending copies stop, as for one logged from it
+                            ...(!initial && prefill && prefill.notifKey ? { notifKey: String(prefill.notifKey) } : {}),
                         };
                         if (initial) {
                             const i = s.shots.findIndex(x => x.id === initial.id);

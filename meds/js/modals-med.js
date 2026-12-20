@@ -275,6 +275,25 @@
      * editor just does not offer a way to build one yet, which is better than
      * offering a half-working one.
      */
+    /**
+     * What a dose counts as when the unit is a mass, in place of the "mg per unit"
+     * box: there the unit sets the mass, and a number typed in the box would be
+     * ignored. Empty for a countable unit (a tablet, a patch, IU, ml), where the box
+     * is the strength. The stored strength is kept either way.
+     * @param {string} [unit]
+     * @param {any[]} [ingredients] the med's list, to tell a combination product
+     * @returns {string}
+     */
+    function massNote(unit, ingredients) {
+        const per = D.mgPerMassUnit(unit);
+        if (per == null) return '';
+        const u = String(unit).trim();
+        const each = per === 1 ? `The dose is already in mg.` : `Counted from the unit: 1 ${u} is ${D.fmtAmount(per)} mg.`;
+        return Array.isArray(ingredients) && ingredients.length > 1
+            ? `${each} Counted as the whole product, split between its ingredients by their strengths.`
+            : each;
+    }
+
     function substanceFieldHtml(m) {
         const all = Store().allSubstances();
         const ing = (m && m.ingredients && m.ingredients[0]) || null;
@@ -299,10 +318,11 @@
                     ${group('Curated', curated)}
                     <option value="__new">+ Add a substance…</option>
                 </select>
-                <input type="number" min="0" step="any" id="cmSubPer"
-                    value="${ing && ing.mgPerDoseUnit != null ? ing.mgPerDoseUnit : 1}"
-                    title="mg of the substance per unit of dose. 1 when the dose is already in mg of it; 500 for a 500 mg tablet counted as tablets.">
+                <input type="number" min="0" step="any" id="cmSubPer" aria-label="mg of it in one unit of dose"
+                    value="${ing && ing.mgPerDoseUnit != null ? ing.mgPerDoseUnit : 1}"${massNote(m && m.unit, m && m.ingredients) ? ' hidden' : ''}
+                    title="mg of the substance in one unit of dose: 500 for a 500 mg tablet counted as tablets.">
             </div>
+            <div class="dim-sm" id="cmSubPerNote"${massNote(m && m.unit, m && m.ingredients) ? '' : ' hidden'}>${escapeHtml(massNote(m && m.unit, m && m.ingredients))}</div>
             <div id="cmSubSaltRow" style="${hasForms ? '' : 'display:none'}">
                 <div class="dim-sm" style="margin-top:8px">Salt form
                     <select id="cmSubSalt">${(() => {
@@ -520,8 +540,20 @@
     const lookRowHtml = m => `<div class="field-row">
             <div class="field nomb"><label for="cmColor">Colour</label><input type="color" id="cmColor" value="${m ? m.color || '#5fc8c8' : '#5fc8c8'}" class="color-input"></div>
             <div class="field nomb"><label for="cmCategory">Category (for grouping)</label>
-                <select id="cmCategory">${D.CATEGORY_ORDER.map(c => `<option ${((m && m.category) || 'Other') === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+                <select id="cmCategory">${categoryOptionsHtml(m)}</select></div>
         </div>`;
+    /**
+     * The category choices, with the med's own category always among them. A select
+     * cannot hold a value it has no option for: it falls back to its first option, so
+     * a category from an older list or another device would be swapped for a
+     * different one by a save that changed nothing.
+     */
+    function categoryOptionsHtml(m) {
+        const current = (m && m.category) || 'Other';
+        const cats = D.CATEGORY_ORDER.slice();
+        if (cats.indexOf(current) === -1) cats.push(current);
+        return cats.map(c => `<option value="${escapeHtml(c)}"${current === c ? ' selected' : ''}>${escapeHtml(c)}</option>`).join('');
+    }
     const freqRowHtml = m => `<div class="field-row">
             ${durRow('cmFreq', 'How often — e.g. 3 × per day, 12 hours, 1 week', m ? m.frequency : 7, 7, '', true)}
         </div>`;
@@ -680,6 +712,22 @@
                     <div class="dose-hl-cell"><span>${x}</span><input type="number" step="0.1" data-dosehl="${x}" aria-label="Half-life at ${x}" value="${src[x] != null ? round(src[x] / f) : ''}" placeholder="${q('#cmHl').value || '5'}"><span class="dim-sm">${suffix}</span></div>`).join('')}</div>`;
         };
 
+        // A mass unit sets the mass of a dose, so the "mg per unit" box gives way to a
+        // line saying what the dose counts as. The box stays in the form, hidden, with
+        // the stored strength in it, so saving writes that strength back unchanged.
+        const syncSubPer = () => {
+            const box = /** @type {HTMLInputElement|null} */ (q('#cmSubPer'));
+            const note = /** @type {HTMLElement|null} */ (q('#cmSubPerNote'));
+            const unitSel = q('#cmUnit');
+            if (!box || !note || !unitSel) return;
+            const sub = q('#cmSubstance');
+            const linked = !!(sub && sub.value && sub.value !== '__new');
+            const text = massNote(unitSel.value, customBase && customBase.ingredients);
+            box.hidden = !!text;
+            note.textContent = text;
+            note.hidden = !(text && linked);
+        };
+
         /** The dialog's "Edit these details before adding": the form again, from a preset. */
         const renderCustomForm = m => {
             customBase = m || null;
@@ -687,7 +735,9 @@
             cmSchedDay = m && m.scheduleDay ? m.scheduleDay : 'auto';
             cmType = m ? (m.type || 'injection') : 'injection';
             if (m && m.dose2halfLife) renderDoseHl();
+            syncSubPer();
         };
+        syncSubPer();
 
         // The weekdays picked in the chips, Sunday first.
         const pickedDays = () => Array.from(wrap.querySelectorAll('#cmSchedDay .chip.active'))
@@ -880,6 +930,7 @@
                 if (doseHlWrap && doseHlWrap.style.display !== 'none') renderDoseHl();
             }
             if (t.id === 'cmPRN') syncPrn();
+            if (t.id === 'cmUnit' || t.id === 'cmSubstance') syncSubPer();
             if (t.id === 'cmTod' || /** @type {HTMLInputElement} */ (t).name === 'cmTod') syncTod();
             const dp = /** @type {HTMLSelectElement|null} */ (t.closest('[data-dayperiod]'));
             if (dp) {
@@ -958,7 +1009,9 @@
             // its own period or time, and set the interval to match.
             medPayload.schedulePeriod = todMode.indexOf('period:') === 0 ? todMode.slice(7) : null;
             const days = pickedDays();
-            medPayload.scheduleDays = [];
+            // An empty list is written only to clear one the med had; a med that never
+            // had set weekdays gains no `scheduleDays` field from being saved.
+            if (customBase && Array.isArray(customBase.scheduleDays) && customBase.scheduleDays.length) medPayload.scheduleDays = [];
             // Two or more set times a day on set weekdays: the times say
             // WHEN on each day, so every picked day (even one) is a bare entry in
             // `scheduleDays`, which the slot schedule reads. A single weekday as
@@ -1192,6 +1245,10 @@
                 // custom form behaviour — DELEGATED from customWrap so the form
                 // can be re-rendered (e.g. prefilled from a preset) without rebinding
                 const form = wireMedForm(modal, customWrap, { base: editMed || null, onChange: () => refreshSaveState() });
+                // What the form says before anything is touched. Saving an edit writes
+                // only the fields that differ from this, so a field the form cannot
+                // show exactly (or has no input for) keeps its stored value.
+                const initial = isEdit ? form.payload() : null;
 
                 let showAllGroups = false;
                 // Scroll the list so a group's heading sits at the top. A hidden group is
@@ -1405,8 +1462,8 @@
                     const medPayload = form.payload();
                     if (!medPayload) return;
                     if (isEdit) {
-                        saveMedEdit(editMed.id, medPayload);
-                        toast('Medication updated');
+                        if (initial) toast(saveMedChanges(editMed.id, initial, medPayload) ? 'Medication updated' : 'Nothing to save');
+                        else { saveMedEdit(editMed.id, medPayload); toast('Medication updated'); }
                         close();
                         return;
                     }

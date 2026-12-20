@@ -116,17 +116,31 @@ self.addEventListener('notificationclick', event => {
     // or on any of its buttons logs nothing, snoozes nothing and opens nothing.
     if (nd.test) return;
 
+    // Open the app: focus a tab that has it, else open one.
+    const openApp = async () => {
+        const wins = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const w of wins) {
+            if (w.url.includes('/meds/') && 'focus' in w) return w.focus();
+        }
+        return clients.openWindow(sameSiteUrl(nd.url));
+    };
+
     // Tapping the notification body (no action) keeps the old behaviour: open/focus.
     if (!action) {
-        event.waitUntil((async () => {
-            const wins = await clients.matchAll({ type: 'window', includeUncontrolled: true });
-            for (const w of wins) {
-                if (w.url.includes('/meds/') && 'focus' in w) return w.focus();
-            }
-            return clients.openWindow(sameSiteUrl(nd.url));
-        })());
+        event.waitUntil(openApp());
         return;
     }
+
+    // Taken, logged at the press, for a dose past the point where its guidance says
+    // take it (the page wrote that moment into the reminder, because this worker cannot
+    // read the dose log): it is not logged from here. The press is queued like any
+    // other, and the app opens; the page checks again and opens the dose form with the
+    // late warning, and nothing is recorded until it is saved. Like a tap on the body,
+    // the server is not told it was answered, so its repeats carry on until it is.
+    const app = nd.app || {};
+    const pressedAt = Date.now();   // one moment, so this and the page judge the same press
+    const lateOpen = action === 'taken' && app.takenAt === 'tap'
+        && Number(app.skipFrom) > 0 && pressedAt >= Number(app.skipFrom);
 
     event.waitUntil((async () => {
         let snoozed = false;
@@ -168,7 +182,9 @@ self.addEventListener('notificationclick', event => {
                 // The moment the DOSE was due, not the moment the app happens to open.
                 // This is what keeps the promise honest while the write is deferred.
                 at: (nd.app && nd.app.slotTs) || Date.now(),
-                tappedAt: Date.now(),
+                tappedAt: pressedAt,
+                // Opened the app rather than saying "logged" (see lateOpen).
+                ...(lateOpen ? { opened: true } : {}),
             });
             // Taken or Skip is an answer: tell the server, so it stops repeating this
             // reminder. After the dose is safely queued, never before: the network
@@ -176,7 +192,7 @@ self.addEventListener('notificationclick', event => {
             // still come, and the app cancels the rest when it next opens; a second
             // Taken on that repeat is not a second dose (same key).
             const cap = nd.answer || nd.snooze;
-            if ((action === 'taken' || action === 'skip') && cap && cap.id && cap.token) {
+            if (!lateOpen && (action === 'taken' || action === 'skip') && cap && cap.id && cap.token) {
                 try {
                     await fetch(ANSWERED_URL, {
                         method: 'POST',
@@ -190,6 +206,11 @@ self.addEventListener('notificationclick', event => {
         // Tell any open tab immediately so it drains without waiting for a reload.
         const wins = await clients.matchAll({ type: 'window', includeUncontrolled: true });
         wins.forEach(w => w.postMessage({ type: 'meds-intent' }));
+        // A new tab drains the queue as it loads; an open one was just told to.
+        if (lateOpen) {
+            await openApp();
+            return;
+        }
 
         // Confirm silently. Without this the button appears to do nothing at all,
         // which is worse than an extra notification — the user taps again.

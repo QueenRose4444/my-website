@@ -161,9 +161,10 @@
         // else the smallest listed)
         const lastDose = (S().medDoses(m.id)[0] || {}).dose;
         const example = lastDose > 0 ? lastDose : m.preferredNextDose > 0 ? m.preferredNextDose : (m.doses && m.doses.length ? m.doses : [null])[0];
-        const MASS_PER_MG = { mg: 1, mcg: 1000, 'µg': 1000, ug: 1000, g: 0.001 };
-        const inOwnUnit = mg => MASS_PER_MG[m.unit] != null
-            ? D.fmtDoseUnit(Math.round(mg * MASS_PER_MG[m.unit] * 1000) / 1000, m.unit)
+        // the same table of mass units the dose arithmetic uses (every spelling of mcg)
+        const unitMg = D.mgPerMassUnit(m.unit);
+        const inOwnUnit = mg => unitMg != null
+            ? D.fmtDoseUnit(Math.round(mg / unitMg * 1000) / 1000, m.unit)
             : D.fmtAmount(mg) + ' mg';
         const rows = example == null ? [] : D.doseBaseMg(m, example);
         if (!rows.length) return '';

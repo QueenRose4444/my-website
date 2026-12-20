@@ -155,6 +155,89 @@
         };
     }
 
+    /* ── a Taken pressed too late ───────────────────────────────────────────────
+     * With "the time I press" chosen, Taken records the press time. For a dose so
+     * overdue that its missed-dose guidance says skip rather than take, that one press
+     * would record a dose nobody was warned about. The in-app Taken (Due now, Log now)
+     * opens the dose form with the warning instead, and a reminder's Taken does the
+     * same: nothing is recorded until the form is saved.
+     *
+     * Asked as of the moment the button was pressed, not when the app next runs. */
+
+    /**
+     * Would a Taken pressed at `at` be refused by the in-app rule: the dose is overdue
+     * and its guidance says skip it rather than take it now?
+     *
+     * The dose is the reminder's own (`slotTs`, when it was due): a reminder left over
+     * from a missed day is judged as that day's dose, not as whichever dose is due by
+     * the time it is pressed. Without a slot (an older reminder), the med's current one.
+     * @param {string} medId
+     * @param {number} at  when the button was pressed
+     * @param {number} [slotTs]  when the reminder's dose was due
+     * @returns {object|null} the late status (MedData.lateDoseStatus) when it would
+     *   be, else null
+     */
+    function lateSkipAt(medId, at, slotTs) {
+        const S = window.Store, DN = window.DueNow;
+        if (!S || !DN || !(at > 0)) return null;
+        const med = (S.state.meds || []).find(m => m.id === medId);
+        if (!med || med.stoppedAt || D.isPRN(med)) return null;
+        const nd = Number(slotTs) > 0 ? { date: new Date(Number(slotTs)) } : DN.slotNd(med, at);
+        const late = nd ? D.lateDoseStatus(med, nd, at) : null;
+        return late && !DN.lateTakeOk(late) ? late : null;
+    }
+
+    /**
+     * The first moment, to the millisecond, at which the dose due at `slotTs` is past
+     * the point where its guidance says take it: what the service worker and the phone
+     * compare a press against, so they agree with lateSkipAt to the millisecond. null
+     * when that is more than 60 days away (or there is no rule to ask).
+     */
+    function skipFromTs(med, slotTs) {
+        if (!window.DueNow || !(slotTs > 0) || D.isPRN(med)) return null;
+        const skipAt = t => {
+            const late = D.lateDoseStatus(med, { date: new Date(slotTs) }, t);
+            return !!late && !window.DueNow.lateTakeOk(late);
+        };
+        // not due → due → late but take → skip: it only moves forward, so a halving search
+        let lo = slotTs, hi = slotTs + 60 * 86400000;
+        if (!skipAt(hi)) return null;
+        if (skipAt(lo)) return lo;
+        while (hi - lo > 1) {
+            const mid = Math.floor((lo + hi) / 2);
+            if (skipAt(mid)) hi = mid; else lo = mid;
+        }
+        return hi;
+    }
+
+    /**
+     * Open the dose form for a Taken that was not logged (see lateSkipAt): that med,
+     * that dose, at the time the button was pressed, with the late warning for the
+     * reminder's own dose at the top, however long ago the press was. Saving it records
+     * the dose and answers the reminder (its key); closing it records nothing.
+     * @param {string} medId
+     * @param {number} dose
+     * @param {number} at  when Taken was pressed
+     * @param {{slotTs?:number, notifKey?:string, saidLogged?:boolean}} [opts]
+     *   saidLogged: the notification already said "logged" (it could not tell), so
+     *   the page says it was not
+     */
+    function openTakenForm(medId, dose, at, opts) {
+        opts = opts || {};
+        if (!window.Modals || !window.Modals.logDose) return false;
+        const med = (window.Store.state.meds || []).find(m => m.id === medId);
+        if (!med) return false;
+        if (!(Number(at) > 0)) at = Date.now();
+        window.Modals.logDose(null, { medId, at: Number(at), late: true,
+            ...(Number(dose) > 0 ? { dose: Number(dose) } : {}),
+            ...(Number(opts.slotTs) > 0 ? { slotTs: Number(opts.slotTs) } : {}),
+            ...(opts.notifKey ? { notifKey: String(opts.notifKey) } : {}) });
+        if (opts.saidLogged && window.UI && window.UI.toast) {
+            window.UI.toast(`${med.name} was not logged yet: it is past the time its guidance says to take it. Check, then save or close.`, 'error');
+        }
+        return true;
+    }
+
     /**
      * The action buttons on a dose reminder, and the data the SW hands back.
      *
@@ -167,6 +250,14 @@
         const cfg = reminderConfig(set);
         const titles = { taken: 'Taken', snooze: `Remind in ${cfg.snoozeMin}m`, skip: 'Skip' };
         const out = { data: { medId: med.id, dose, slotTs, snoozeMin: cfg.snoozeMin } };
+        // "When I press it": the service worker cannot read the dose log, so it is told
+        // from when this dose's guidance says skip rather than take. A Taken pressed after
+        // that opens the app instead of logging (see lateSkipAt).
+        if (cfg.takenAt === 'tap') {
+            const from = skipFromTs(med, slotTs);
+            out.data.takenAt = 'tap';
+            if (from) out.data.skipFrom = from;
+        }
         if (cfg.buttons.length) out.actions = cfg.buttons.map(x => ({ action: x, title: titles[x] }));
         // Also said on the row itself, where the server reads it.
         if (cfg.buttons.includes('snooze')) out.snoozeMin = cfg.snoozeMin;
@@ -281,9 +372,15 @@
         let skipped = 0;
         let snoozes = 0;
         const done = [];
+        const forms = [];
         const cfg = reminderConfig(window.Store.state.settings);
         for (const it of all) {
-            if (it.action === 'taken' && it.app && it.app.medId) {
+            if (it.action === 'taken' && it.app && it.app.medId
+                && cfg.takenAt === 'tap' && it.tappedAt > 0 && lateSkipAt(it.app.medId, it.tappedAt, it.app.slotTs)) {
+                // Too late to take by its guidance: not logged; the form opens instead,
+                // once it is claimed (below).
+                forms.push(it);
+            } else if (it.action === 'taken' && it.app && it.app.medId) {
                 const ok = window.Store.logDoseFromNotification({
                     medId: it.app.medId,
                     dose: it.app.dose,
@@ -331,8 +428,42 @@
                 tx.onerror = () => resolve();
             } catch { resolve(); }
         });
+        // A form is opened only by the drain that takes its press out of the queue.
+        // Two can run at once, in one tab (boot, a message, the tab coming back) or in
+        // several (the service worker tells every tab), and they all read the same
+        // queue; IndexedDB runs read-write transactions on one store one after another,
+        // so only one finds the press still there.
+        const claimed = forms.length ? await new Promise(resolve => {
+            const got = [];
+            try {
+                const tx = db.transaction(INTENT_STORE, 'readwrite');
+                const store = tx.objectStore(INTENT_STORE);
+                forms.forEach(it => {
+                    const req = store.get(it.id);
+                    req.onsuccess = () => {
+                        const cur = req.result;
+                        if (cur && Number(cur.tappedAt) === Number(it.tappedAt)) { store.delete(it.id); got.push(it); }
+                    };
+                });
+                tx.oncomplete = () => resolve(got);
+                tx.onerror = () => resolve([]);
+            } catch { resolve([]); }
+        }) : [];
         db.close();
 
+        // One form at a time: the latest press. Any others were not logged either.
+        if (claimed.length) {
+            claimed.sort((a, b) => when(a) - when(b));
+            const it = claimed[claimed.length - 1];
+            // `opened`: the service worker knew and opened the app without saying
+            // "logged". Without it (an older reminder, or one that could not tell) the
+            // notification already said "Dose logged", so the page says it was not.
+            openTakenForm(it.app.medId, it.app.dose, it.tappedAt,
+                { slotTs: it.app.slotTs, notifKey: it.key, saidLogged: !it.opened });
+            if (claimed.length > 1 && window.UI && window.UI.toast) {
+                window.UI.toast(`${claimed.length - 1} more late dose${claimed.length === 2 ? ' was' : 's were'} not logged. Check Due now.`);
+            }
+        }
         if (snoozes && window.Store.state.settings.pushEnabled) rescheduleDebounced();
         if (applied || skipped) {
             if (window.UI && window.UI.toast) {
@@ -649,5 +780,6 @@
     document.addEventListener('DOMContentLoaded', () => setTimeout(init, 0));
 
     window.Push = { supported, enable, disable, reschedule, buildSchedule, test, drainIntents, maxActions, installed, buttonTest,
-        reminderConfig, BUTTON_PRESETS, SNOOZE_CHOICES, REPEAT_CHOICES, REPEAT_TIMES, repeatUnsupported, BACKEND };
+        reminderConfig, BUTTON_PRESETS, SNOOZE_CHOICES, REPEAT_CHOICES, REPEAT_TIMES, repeatUnsupported, BACKEND,
+        lateSkipAt, openTakenForm };
 })();

@@ -854,7 +854,41 @@
                 saltFactor: S.saltFactor(ing.substanceId, salt),
             });
         }
+        // A dose recorded in a unit of mass already IS the mass. A per-unit strength
+        // only means something for a countable unit (200 mg per tablet), and one left
+        // on a med counted in mg (a custom "Ibuprofen" in mg picks up the tablet
+        // preset's 200 mg per tablet by its name) would count 200 mg as 40,000 mg.
+        // So the unit sets the mass, and a product with several ingredients splits it
+        // in the proportions its strengths give.
+        const unitMg = mgPerMassUnit(med.unit);
+        if (unitMg != null && out.length === 1) out[0].mgPerDoseUnit = unitMg;
+        else if (unitMg != null && out.length > 1) {
+            const total = out.reduce((a, r) => a + r.mgPerDoseUnit, 0);
+            for (const r of out) r.mgPerDoseUnit = unitMg * r.mgPerDoseUnit / total;
+        }
         return out;
+    }
+
+    /**
+     * mg in one of these mass units; keys are lower case. Micrograms are written four
+     * ways: mcg, ug, the micro sign (µ, U+00B5) and the Greek mu (μ, U+03BC), which
+     * look the same and are different characters.
+     */
+    const MG_PER_MASS_UNIT = {
+        mg: 1, mgs: 1, milligram: 1, milligrams: 1,
+        mcg: 0.001, mcgs: 0.001, 'µg': 0.001, 'μg': 0.001, ug: 0.001, microgram: 0.001, micrograms: 0.001,
+        g: 1000, gm: 1000, gram: 1000, grams: 1000,
+    };
+
+    /**
+     * mg in one of `unit`, or null when the unit is not a mass (a tablet, a patch,
+     * IU, ml), where the amount says nothing about the mass on its own.
+     * @param {string} [unit]
+     * @returns {number|null}
+     */
+    function mgPerMassUnit(unit) {
+        const k = String(unit || '').trim().toLowerCase();
+        return Object.prototype.hasOwnProperty.call(MG_PER_MASS_UNIT, k) ? MG_PER_MASS_UNIT[k] : null;
     }
 
     /**
@@ -2930,15 +2964,16 @@
      *   guidance is published (a source, or the preset's own window), not typed in.
      *   null when not meaningfully overdue. Handles LATE only — a dose taken too
      *   EARLY is not its problem; that is the minimum-gap warning's job.
+     * @param {number} [now]  the moment to ask about (ms); this moment when left out
      */
-    function lateDoseStatus(med, nextDose) {
+    function lateDoseStatus(med, nextDose, now) {
         if (!med || !nextDose) return null;
         // Belt and braces: predictNextDose already returns null for PRN, so a caller
         // should never get here with one. If some future path hands us a prediction for
         // an as-needed med anyway, refuse to call it late rather than trusting it.
         if (isPRN(med)) return null;
         const due = new Date(nextDose.date);
-        const now = Date.now();
+        if (now == null) now = Date.now();
         const freq = freqOf(med);
         if (freq >= 0.75) {
             const dayEnd = new Date(due);
@@ -3002,7 +3037,7 @@
     // Three cases, because English has three. `5mg` is written tight; `100 IU` and
     // `10 units` take a space but never change shape; `2 tablets` is a countable word
     // and pluralises.
-    const TIGHT_UNITS = ['mg', 'mcg', 'g', 'kg', 'ml', 'l'];
+    const TIGHT_UNITS = ['mg', 'mcg', 'µg', 'μg', 'ug', 'g', 'kg', 'ml', 'l'];
     const SPACED_INVARIANT = ['IU', 'units', 'unit'];
     /**
      * Is this unit a countable THING (a tablet, a patch) rather than a mass?
@@ -3012,7 +3047,8 @@
      */
     function isCountableUnit(unit) {
         const u = String(unit || '');
-        return !!u && TIGHT_UNITS.indexOf(u) === -1 && SPACED_INVARIANT.indexOf(u) === -1;
+        return !!u && TIGHT_UNITS.indexOf(u) === -1 && SPACED_INVARIANT.indexOf(u) === -1
+            && mgPerMassUnit(u) == null;
     }
 
     function fmtDoseUnit(amount, unit) {
@@ -3205,7 +3241,7 @@
         bmiBand, BMI_BANDS, BMI_SOURCE,
         clicksForDose, doseConsumption,
         doseLevelAt, medLevelAt, hasPharmacokinetics,
-        resolveIngredients, ingredientBaseMg, substancesAcross, medPkParams, peakOffsetDays, doseBaseMg, medEffectThreshold,
+        resolveIngredients, mgPerMassUnit, ingredientBaseMg, substancesAcross, medPkParams, peakOffsetDays, doseBaseMg, medEffectThreshold,
         ingredientLedger, nextSafeTime, ceilingCheck, concurrentNsaids,
         nextAllowedDose, oneTapAllowed, hasDoseTiming,
         recomputeContainerState, supplyByDose, suggestContainerForDose, dailyAmount, medCost, fmtMoney, priceOf,

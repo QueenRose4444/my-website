@@ -410,7 +410,11 @@
             // Meds in different units cannot share a scale: 100 mcg and 100 mg would draw at
             // the same height. Then each line is drawn as a percentage of its own highest
             // level in view, and the tooltip still gives the real amounts.
-            const unitKey = u => { const k = String(u || '').trim().toLowerCase(); return k === 'µg' || k === 'ug' ? 'mcg' : k; };
+            const unitKey = u => {
+                const k = String(u || '').trim().toLowerCase();
+                const perMg = D.mgPerMassUnit(k);
+                return perMg != null ? 'mass:' + perMg : k;
+            };
             const mixedUnits = new Set(series.map(sr => unitKey(sr.unit))).size > 1;
             series.forEach(sr => {
                 const peak = Math.max(...sr.samples.map(s => s.level));
