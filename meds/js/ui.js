@@ -13,7 +13,7 @@
         plus: svg('<path d="M12 5v14M5 12h14"/>', 2),
         syringe: svg('<path d="M18 2l4 4"/><path d="M21 5L9.5 16.5"/><path d="M14 12l-3-3"/><path d="M9.5 16.5L8 18l-3-3 1.5-1.5"/><path d="M5 21l-2-2"/><path d="M8 18l-3 3"/>'),
         scale: svg('<path d="M4 4h16l-2 16H6L4 4z"/><path d="M9 9c.5 1.5 1.5 2 3 2s2.5-.5 3-2"/>'),
-        // a jagged spark: the pain row in the Log sheet and the History tab
+        // a jagged spark: the pain tile on the Log page and the History tab
         pain: svg('<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>'),
         cal: svg('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'),
         chart: svg('<path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 5-5"/>'),
@@ -108,6 +108,10 @@
         // popping the phone keyboard on every sheet. Tab stays inside the top dialog,
         // and focus goes back to wherever it was when the dialog closes.
         const opener = /** @type {HTMLElement|null} */ (document.activeElement);
+        // the page under a dialog may be redrawn while it is open (a dose saved): the
+        // control that opened it is then found again by what it is, not by reference
+        const main = document.getElementById('appMain');
+        const openerKey = opener && main && opener !== main && main.contains(opener) ? focusKey(opener, main) : null;
         const titleId = 'modal-title-' + (++modalSeq);
         const back = document.createElement('div');
         back.className = 'modal-back';
@@ -131,8 +135,13 @@
             if (i >= 0) modalStack.splice(i, 1);
             back.remove();
             if (modalStack.length === 0) document.body.classList.remove('modal-open');
-            if (opener && opener.isConnected && typeof opener.focus === 'function') {
+            // an opener that is gone, or hidden (a menu item whose menu has closed), cannot
+            // take focus back: the same control is found again, or the nearest one
+            if (opener && opener.isConnected && opener.getClientRects().length && typeof opener.focus === 'function') {
                 try { opener.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+            } else if (openerKey && main && main.isConnected && !modalStack.length
+                && (!document.activeElement || document.activeElement === document.body)) {
+                refocus(openerKey, main);
             }
             if (opts.onClose) opts.onClose();
         };
@@ -256,10 +265,24 @@
             if (fallback) focusEl(fallback);
             return;
         }
+        refocus(key, container);
+    }
+
+    /**
+     * Put focus on the control `key` (see focusKey) names inside `container`, or the
+     * nearest thing still there: the first control in its closest surviving ancestor,
+     * then in the container, then the container itself. A control marked
+     * [data-refocus-skip] (one that logs at a single press, like "All 2 taken") is never
+     * such a stand-in: one more Enter there would log something that was not chosen.
+     * @param {{sel:string, idx:number, up:string[]}} key
+     * @param {HTMLElement} container
+     */
+    function refocus(key, container) {
         // only what is on screen: a control in a closed menu or a hidden panel cannot
         // take focus, and focusing it would drop focus to <body>
         const shown = el => !!el && el.getClientRects().length > 0;
-        const firstShown = scope => /** @type {HTMLElement|null} */ (Array.from(scope.querySelectorAll(FOCUSABLE)).find(shown) || null);
+        const firstShown = scope => /** @type {HTMLElement|null} */ (Array.from(scope.querySelectorAll(FOCUSABLE))
+            .find(el => shown(el) && !el.matches('[data-refocus-skip]')) || null);
         let target = null;
         try {
             const all = container.querySelectorAll(key.sel);
@@ -284,7 +307,7 @@
     // step: it sets aria-pressed on every such button as it appears and whenever its
     // class changes. Buttons that act rather than toggle are listed in NOT_TOGGLE.
     const TOGGLE = 'button.chip, button.swatch-btn, button.bd-loc, button.pain-level, button.med-pill, button.preset';
-    const NOT_TOGGLE = '[data-act]:not([data-act="proj-auto"]), [data-jump], [data-add-area], [data-rm-area], .jump-btn, .med-pill.add, [aria-expanded], .sheet-chip, .cal-link';
+    const NOT_TOGGLE = '[data-act]:not([data-act="proj-auto"]), [data-jump], [data-add-area], [data-rm-area], .jump-btn, .med-pill.add, [aria-expanded], .cal-link';
 
     /** @param {Element} el */
     /**

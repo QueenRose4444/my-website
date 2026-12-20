@@ -690,6 +690,16 @@
             default: return `${dd}/${mm}/${yy}`;
         }
     }
+    /**
+     * The day in words, in the order the Region date setting puts day and month:
+     * "Sunday 20 December", or "Sunday, December 20" for month-first dates.
+     */
+    function fmtDayLong(d, settings) {
+        const dt = new Date(d);
+        if (isNaN(dt.getTime())) return 'N/A';
+        const monthFirst = settings && settings.dateFormat === 'mm/dd/yyyy';
+        return dt.toLocaleDateString(monthFirst ? 'en-US' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    }
     function fmtDateShort(d) {
         const dt = new Date(d);
         if (isNaN(dt.getTime())) return '—';
@@ -3097,7 +3107,7 @@
     }
 
     /**
-     * The order meds are offered in wherever one is picked (the Log sheet first).
+     * The order meds are offered in wherever one is picked (the Log page first).
      * Worked out on the device from the dose history; nothing leaves it.
      *
      *   smart   due or overdue now (soonest first), then what is usually taken at
@@ -3190,7 +3200,7 @@
         REPO_URL, PRIVACY_URL,
         MED_PRESETS, DEFAULT_LOCATIONS, MONTHS, DAYS,
         ymd, hm, addDays, daysBetween,
-        fmtDate, fmtDateShort, fmtTime, fmtTimeStr, dayLabel,
+        fmtDate, fmtDayLong, fmtDateShort, fmtTime, fmtTimeStr, dayLabel,
         kgToLbs, lbsToKg, kgToStLbs, stLbsToKg, fmtWeight, unitLabel, weightValue,
         bmiBand, BMI_BANDS, BMI_SOURCE,
         clicksForDose, doseConsumption,

@@ -1646,22 +1646,6 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
     .nav-log { display: none; }           /* desktop keeps the quick-log row */
 }
 
-/* log mini-menu rows */
-.sheet-rows { display: flex; flex-direction: column; gap: 8px; }
-.sheet-sec-label { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); margin: 14px 2px 6px; }
-.sheet-sec-label:first-child { margin-top: 2px; }
-.sheet-row {
-    display: flex; align-items: center; gap: 12px;
-    padding: 14px;
-    background: var(--surface-3);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    text-align: left;
-    font-size: 14.5px;
-}
-.sheet-row:active { background: var(--surface-2); }
-.sheet-row .sheet-main { font-weight: 500; }
-.sheet-row .sheet-sub { margin-left: auto; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 /* Supply card: what the med costs */
 .supply-cost { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-top: 10px; padding-top: 10px;
     border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; font-size: 13px; }
@@ -1683,17 +1667,6 @@ input[type="date"], input[type="time"] { color-scheme: dark; }
     .lvl-name { grid-column: 1 / -1; }
 }
 
-/* a med row: the name opens the form, "Log now" logs the usual dose at once */
-.sheet-row[data-sheet-row] { padding: 0; gap: 0; }
-.sheet-row .sheet-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 11px 14px;
-    background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 10px; }
-.sheet-row .sheet-open:active { background: var(--surface-2); }
-.sheet-row .sheet-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.sheet-row[data-sheet-row] .sheet-sub { margin-left: 0; font-size: 12.5px; }
-.sheet-row .sheet-chev { margin-left: auto; color: var(--text-4); font-size: 18px; line-height: 1; }
-.sheet-row .sheet-now { margin-right: 12px; flex: none; min-height: 40px; background: transparent;
-    border: 1px solid var(--accent-line); color: var(--accent-text); }
-.sheet-row .qicon.sm { width: 28px; height: 28px; border-radius: 7px; background: var(--accent-soft); color: var(--accent-text); display: inline-flex; align-items: center; justify-content: center; }
 
 /* live stats strip on med cards */
 .mc-live { margin-bottom: 10px; }
@@ -1876,8 +1849,7 @@ details.fg-advanced > summary .dim-sm { text-transform: none; letter-spacing: 0;
 .btn.text:hover { background: var(--accent-soft); }
 
 /* Due now: one sub-card per due dose with ONE main button; ⋯ holds the rest.
-   On Home it is a card; at the top of the Log sheet it has no frame of its own. */
-.due-sheet { margin-bottom: 6px; }
+   On Home it is a card; on the Log page it sits in the "Take now" card. */
 .due-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; min-height: 28px; }
 .due-list { display: flex; flex-direction: column; gap: 8px; }
 .due-row {
@@ -1905,15 +1877,15 @@ details.fg-advanced > summary .dim-sm { text-transform: none; letter-spacing: 0;
 .due-menu { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding-right: 6px; }
 .due-menu[hidden] { display: none; }
 .due-menu .btn { flex: 1 1 auto; }
-/* in the Log sheet: one line per dose, the main button beside the name (below it
+/* on the Log page: one line per dose, the main button beside the name (below it
    when the name needs the room) */
-.due-sheet .due-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.due-sheet .due-row { padding: 8px 4px 8px 12px; }
-.due-sheet .due-main { flex: 1 1 110px; }
-.due-sheet .due-acts .due-take { flex: none; width: auto; min-height: 40px; padding: 6px 12px; font-size: 13.5px; }
-.due-sheet .due-more { flex: none; }
-.due-sheet .due-menu { flex-basis: 100%; }
-.due-sheet .due-when .due-dose { font-size: inherit; }
+.log-take .due-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 4px 8px 12px; }
+.log-take .due-main { flex: 1 1 110px; min-height: 44px; }
+.log-take .due-acts .btn { min-height: 44px; }
+.log-take .due-acts .due-take { flex: none; width: auto; padding: 6px 14px; font-size: 14px; }
+.log-take .due-more { flex: none; width: 44px; height: 44px; }
+.log-take .due-menu { flex-basis: 100%; }
+.log-take .due-when .due-dose { font-size: inherit; }
 .lvl-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 13px; color: var(--text-2); }
 .lvl-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .lvl-legend .ml-dot { margin: 0; }
@@ -1963,12 +1935,6 @@ details.fg-advanced > summary .dim-sm { text-transform: none; letter-spacing: 0;
 .supply-left { font-size: 13.5px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .txt-warn { color: var(--warn); }
 
-/* Log sheet: the "Other" choices as chips */
-.sheet-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.sheet-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 6px 12px; font-size: 14px; }
-.sheet-chip svg { width: 15px; height: 15px; color: var(--accent-text); }
-.sheet-chip .sheet-sub { font-size: 12.5px; color: var(--text-3); }
-.sheet-chip .sheet-sub.txt-danger { color: var(--danger); }
 
 /* the dose form's notice for a dose that is not due yet */
 .container-hint.not-due { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 14px; font-size: 13.5px; }
@@ -1999,7 +1965,7 @@ details.fg-advanced > summary .dim-sm { text-transform: none; letter-spacing: 0;
 .check-line.usual-pack { margin-top: 10px; }
 /* the missed-dose guidance under an overdue row in Due now */
 .due-row > .late-hint { grid-column: 1 / -1; margin: 6px 6px 0 0; font-size: 12.5px; }
-.due-sheet .due-row > .late-hint { flex-basis: 100%; margin: 2px 4px 0 0; }
+.log-take .due-row > .late-hint { flex-basis: 100%; margin: 2px 4px 0 0; }
 #doseTiming:empty { display: none; }
 /* the Calendar page from History: phones have no Calendar tab in the bottom bar */
 @media (min-width: 721px) { .cal-link { display: none; } }
@@ -2112,3 +2078,74 @@ details.fg-advanced > summary .dim-sm { text-transform: none; letter-spacing: 0;
 .due-next-detail.is-group .due-next-one + .due-next-one { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 /* Home's short level lines: the level now, and the low before the next dose */
 .lvl-mini-figs { grid-column: 2 / -1; margin-top: -6px; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* ================================================
+   The Log page: Take now, Coming up, As needed, Something else
+   ================================================ */
+/* a list, not a dashboard: on a wide screen it keeps a readable width */
+.log-page { max-width: 640px; margin: 0 auto; }
+.log-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px -6px; }
+.log-back { width: 44px; height: 44px; flex: none; }
+.log-back svg { width: 20px; height: 20px; }
+.log-head-text { min-width: 0; }
+.log-title { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
+.log-title:focus { outline: none; }
+.log-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.log-date { font-size: 13.5px; color: var(--text-3); font-variant-numeric: tabular-nums; margin-top: 2px; }
+.log-sec { margin-top: 18px; }
+.log-sec-title { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); margin: 0 4px 8px; }
+.log-sec[data-log-sec="take"] .log-sec-title { color: var(--accent-text); }
+.log-card { padding: 10px 12px; }
+.log-take { border-color: var(--accent-line); }
+.log-take .due-list { gap: 0; }
+.log-take .due-row { border: 0; border-radius: 0; background: none; padding-left: 4px; padding-right: 0; }
+.log-take .due-row + .due-row { border-top: 1px solid var(--border); }
+.log-take .due-row.is-late { box-shadow: inset 3px 0 0 var(--danger); padding-left: 12px; }
+/* the light theme's accent fill is pale on white: an outline in the darker accent makes
+   the main button's edge stand out (3:1 or more) */
+[data-theme="light"] .log-take .due-take.primary { border-color: var(--accent-text); }
+.log-take .due-all-wide { width: 100%; min-height: 44px; margin-top: 8px; background: var(--surface-3); color: var(--text); font-weight: 500; }
+.log-list { padding-top: 4px; padding-bottom: 4px; }
+.log-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 4px;
+    background: none; border: 0; color: inherit; font: inherit; text-align: left; }
+.log-list > .log-row + .log-row { border-top: 1px solid var(--border); }
+button.log-row, .log-open, .log-up-one { cursor: pointer; border-radius: 8px; }
+button.log-row:hover, .log-open:hover, .log-up-one:hover { background: var(--surface-2); }
+.log-row .ml-dot, .log-up-one .ml-dot { flex: none; width: 10px; height: 10px; margin: 0; }
+.log-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.log-name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.log-sub { font-size: 13.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.log-clock { flex: none; font-size: 14px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.log-chev { flex: none; color: var(--text-3); font-size: 20px; line-height: 1; margin-left: 2px; }
+/* meds due together: the when once, then a line per med */
+.log-up-group { flex-direction: column; align-items: stretch; gap: 0; }
+.log-up-when { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 4px 0 2px 22px; }
+.log-up-when .log-sub { flex: 1; }
+.log-up-one { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 4px 0 4px 22px;
+    background: none; border: 0; color: inherit; font: inherit; text-align: left; }
+.log-up-one .log-name { flex: 1; }
+/* as needed: the name opens the form, "Log now" logs at once */
+.log-prn { padding-right: 0; }
+.log-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 44px; padding: 4px 0;
+    background: none; border: 0; color: inherit; font: inherit; text-align: left; }
+.log-open .log-chev { margin-left: auto; }
+.btn.log-now { flex: none; min-height: 44px; padding: 6px 16px; font-size: 14px; background: transparent;
+    border: 1px solid var(--accent-text); color: var(--accent-text); }
+.btn.log-now:hover { background: var(--accent-soft); }
+/* something else: tiles */
+/* as many columns as fit at 110px or more: three on a phone at normal text, two
+   when the text is made larger (which zooms the page) */
+.log-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
+.log-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 92px; padding: 12px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: inherit; font: inherit;
+    text-align: left; cursor: pointer; }
+.log-tile:hover { background: var(--surface-2); border-color: var(--border-strong); }
+.log-tile svg { width: 20px; height: 20px; color: var(--accent-text); margin-bottom: 4px; }
+.log-tile-title { font-weight: 600; font-size: 14.5px; }
+.log-tile-sub { font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.log-tile-sub.txt-danger { color: var(--danger); }
+.log-stopped { margin: 14px 4px 0; font-size: 13.5px; color: var(--text-3); }
+button.log-stopped-btn { margin-left: 4px; display: inline-flex; align-items: center; min-height: 44px; font-size: inherit; }
+/* Earlier dose: which medication */
+.log-pick-list { display: flex; flex-direction: column; }
+.log-pick-list > .log-row + .log-row { border-top: 1px solid var(--border); }

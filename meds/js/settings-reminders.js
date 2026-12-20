@@ -228,11 +228,13 @@
         const rc = P ? P.reminderConfig(set) : null;
         const cur = rc ? (rc.buttons.length ? rc.buttons.join(',') : 'none') : '';
 
-        const dueBody = set.dueNowList !== false
-            ? K.chipRow('List a dose before it is due', dn.LEAD_CHOICES.map(n => chip('dueSoonMin', String(n),
-                n === 0 ? 'Not before' : n === 60 ? '1 hour' : n + ' min', String(dn.config(set).leadMin))).join(''), { id: 'dueSoonRow' })
-            : `<div class="sr-note">The Due now list is off, so nothing is listed early.</div>
-                <div class="set-list set-list-solo" style="margin-top:8px">${K.link('home', 'Home screen', 'Turn the Due now list on')}</div>`;
+        // The Log page's "Take now" uses it too, so it is here whether Home's list is on or off.
+        const dueBody = K.chipRow('List a dose before it is due', dn.LEAD_CHOICES.map(n => chip('dueSoonMin', String(n),
+                n === 0 ? 'Not before' : n === 60 ? '1 hour' : n + ' min', String(dn.config(set).leadMin))).join(''),
+            { id: 'dueSoonRow', note: set.dueNowList !== false ? 'On Home and under "Take now" on the Log page.'
+                : 'Under "Take now" on the Log page. The Due now list on Home is off.' })
+            + (set.dueNowList !== false ? ''
+                : `<div class="set-list set-list-solo" style="margin-top:8px">${K.link('home', 'Home screen', 'Turn the Due now list on')}</div>`);
 
         const reminderBody = rc ? [
             K.chipRow('Buttons on a dose reminder, in order', P.BUTTON_PRESETS.map(x => chip('reminderButtons', x.value, x.label, cur)).join(''),

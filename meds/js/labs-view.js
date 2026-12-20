@@ -13,7 +13,7 @@
     const L = window.Labs;
     const { Icons, escapeHtml } = window.UI;
 
-    // a test tube, for the Log sheet row and the page links
+    // a test tube, for the Log page's tile and the page links
     const flask = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2h6"/><path d="M10 2v13a2 2 0 0 0 4 0V2"/><path d="M10 9h4"/></svg>';
 
     /**

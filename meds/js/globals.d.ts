@@ -35,6 +35,8 @@ declare global {
         LabsChart: any;
         /** labs-view.js — the Blood tests page. */
         LabsView: any;
+        /** log-page.js — the Log page: take now, coming up, as needed, everything else. */
+        LogPage: any;
         /** report.js — the doctor-visit spreadsheet. */
         Report: any;
         /** pk.js — the Bateman one-compartment model. */

@@ -1,6 +1,6 @@
 // ================================================
 // modals-log.js — recording that something happened:
-//                 a dose, a weight, the mobile log menu, and the
+//                 a dose, a weight, one-press "Log now", and the
 //                 backfill estimator for doses taken before install
 // ================================================
 (function () {
@@ -25,7 +25,7 @@
                 || (S.state.trashedMeds || []).find(m => m.id === initial.medId);
             if (!med) { toast('This dose belongs to a deleted medication'); return; }
         } else if (prefill && prefill.medId) {
-            // a row for one med (Due now, the Log sheet): log that med without changing
+            // a row for one med (Due now, the Log page): log that med without changing
             // which med Home is viewing
             med = S.state.meds.find(m => m.id === prefill.medId) || S.activeMed();
         } else {
@@ -73,9 +73,11 @@
             if (ts - at > lead * 60000) {
                 const words = window.DueNow ? window.DueNow.whenWords(ts, now, slotNd.periodName) : D.dayLabel(ts).toLowerCase();
                 const day = new Date(ts).toLocaleDateString('en', { weekday: 'short' });
+                // a patch is changed, not taken
+                const patch = med.type === 'patch';
                 return `<div class="container-hint warn not-due" data-not-due role="note">${Icons.alert}
-                    <div><strong>Not due yet.</strong> The next dose is ${escapeHtml(words)}, ${escapeHtml(day)} ${escapeHtml(D.fmtTime(ts, set))}.
-                        Logging it now moves the next one after it.</div></div>`;
+                    <div><strong>Not due yet.</strong> The next ${patch ? 'change' : 'dose'} is ${escapeHtml(words)}, ${escapeHtml(day)} ${escapeHtml(D.fmtTime(ts, set))}.
+                        Logging it now moves ${patch ? 'the change' : 'the next one'} after it.</div></div>`;
             }
             const late = at >= ts ? D.lateDoseStatus(med, slotNd) : null;
             return late && window.DueNow ? window.DueNow.lateHintHtml(med, late) : '';
@@ -118,6 +120,10 @@
          * change the decision; after it, all it can change is the honesty of the log.
          */
         let modalEl = null;   // set in onMount; the first render happens before it exists
+        // The time the form opens with: the entry's own, a given time, the hour for a
+        // given day (an earlier dose), else now.
+        const defaultTime = initial ? initial.time : (prefill && prefill.time)
+            || (prefill && prefill.date ? String(new Date().getHours()).padStart(2, '0') + ':00' : nowHm());
         /** When this dose is being logged FOR: the form's date and time, not "now". */
         function chosenTs() {
             const d = modalEl && modalEl.querySelector('#shotDate');
@@ -126,7 +132,14 @@
                 const ts = new Date(d.value + 'T' + ((t && t.value) || '09:00')).getTime();
                 if (!isNaN(ts)) return ts;
             }
-            return initial && initial.timestamp ? initial.timestamp : Date.now();
+            // before the form is drawn (its first warnings): the date and time it will open
+            // with, so an earlier dose is checked at its own time, not at "now"
+            if (initial && initial.timestamp) return initial.timestamp;
+            if (prefill && prefill.date) {
+                const ts = new Date(prefill.date + 'T' + defaultTime).getTime();
+                if (!isNaN(ts)) return ts;
+            }
+            return Date.now();
         }
         function ceilingPanelHtml() {
             const st = Store().state;
@@ -222,7 +235,7 @@
                 </div>
                 <div class="field-row">
                     <div class="field nomb"><label>Date — any past date works</label><input type="date" id="shotDate" value="${defaultDate}"></div>
-                    <div class="field nomb"><label>Time</label><input type="time" id="shotTime" value="${initial ? initial.time : (prefill && prefill.time) || (prefill && prefill.date ? String(new Date().getHours()).padStart(2, '0') + ':00' : nowHm())}"></div>
+                    <div class="field nomb"><label>Time</label><input type="time" id="shotTime" value="${defaultTime}"></div>
                 </div>
                 <div class="field"><label>Note <span class="dim-sm">— optional</span></label>
                     <input id="shotNote" maxlength="300" value="${escapeHtml((initial && initial.note) || '')}" placeholder="how it worked, side effects…"></div>
@@ -350,9 +363,8 @@
     }
 
     // ------------------------------------------------
-    // Log mini-menu — the centre button on the mobile bar
+    // "Log now": one press, no form (the Log page's as-needed rows)
     // ------------------------------------------------
-    /** The dose "Log now" logs: the scheduled one, else the last one taken. */
     /** A med's current slot, the one Due now shows (today's, past missed ones). */
     function slotOf(med) {
         if (window.DueNow && !D.isPRN(med)) {
@@ -363,6 +375,7 @@
         return D.predictNextDose(med, S.scheduleDoses(med.id), S.state.settings);
     }
 
+    /** The dose "Log now" logs: the scheduled one, else the last one taken. */
     function usualDose(med, nd) {
         if (nd && Number(nd.dose) > 0) return Number(nd.dose);
         const last = Store().medDoses(med.id).find(x => !x.estimated && Number(x.dose) > 0);
@@ -395,7 +408,7 @@
         // A med in Due now is logged through it, under its slot's reminder key; when that
         // is refused (already answered, say) nothing is logged here either: the form
         // explains. Only a med not in the list is logged directly.
-        if (window.DueNow.items(now).some(x => x.med.id === medId)) done = window.DueNow.take(medId, 'now');
+        if (window.DueNow.items(now, true).some(x => x.med.id === medId)) done = window.DueNow.take(medId, 'now');
         else if (S.logDoseFromNotification({ medId, dose, at: now })) {
             const shot = st.shots.find(x => x.medId === medId && x.timestamp === now);
             done = shot ? { id: shot.id, at: now } : null;
@@ -404,128 +417,6 @@
         toast(`${med.name} logged at ${D.fmtTimeStr(D.hm(new Date(done.at)), st.settings)}`, '',
             { actions: [{ label: 'Undo', act: () => { Store().deleteDose(done.id); window.DueNow.refresh(); } }] });
         return true;
-    }
-
-    function logSheet() {
-        const S = Store();
-        const set = S.state.settings;
-        // In the order the person picks from (Settings > Medication order; Smart by default).
-        const medsOn = set.medsTrackingEnabled !== false;
-        // A stopped medication is not offered here (and is never "overdue"): restart it first.
-        const meds = medsOn ? D.orderMedsForPicker(S.activeMeds(), S.state.shots, set, undefined, S.state.skips) : [];
-        const pain = !!set.painTrackingEnabled;
-        const labs = !!set.labsTrackingEnabled && !!M().logLab;
-        if (!medsOn && set.weightTrackingEnabled === false && !pain && !labs) { toast('Turn on something to track in Settings'); return; }
-        if (!meds.length && set.weightTrackingEnabled === false && !pain && !labs) { M().addMed(); return; }
-        // Scheduled doses with nothing logged in the last 7 days, across every med being
-        // taken: one row here opens them all as one list (the Meds page has one per med).
-        const missedN = medsOn ? missedCount() : 0;
-        const checkinDue = pain && set.painScale === 'dvprs' && window.Pain
-            && !window.Pain.checkinDoneOn(S.state.pains, todayYmd());
-        const dueItems = medsOn && window.DueNow ? window.DueNow.items() : [];
-        const dueIds = new Set(dueItems.map(x => x.med.id));
-        const laterMeds = meds.filter(m => !dueIds.has(m.id));
-        const nowMs = Date.now();
-        const leadMs = (window.DueNow ? window.DueNow.config(set).leadMin : 60) * 60000;
-        const whenWords = (ts, nd) => window.DueNow.whenWords(ts, nowMs, nd && nd.periodName);
-        const rowHtml = m => {
-            const nd = slotOf(m);
-            const late = nd ? D.lateDoseStatus(m, nd) : null;
-            const prn = D.isPRN(m);
-            const dueTs = nd ? new Date(nd.date).getTime() : NaN;
-            let sub;
-            if (prn) {
-                const last = S.medDoses(m.id).find(x => !x.estimated);
-                sub = last ? `last ${window.UI.whenAgo(last.timestamp)}` : 'as needed';
-            } else if (!nd) {
-                sub = 'no doses yet';
-            } else if (late) {
-                sub = 'overdue';
-            } else {
-                // words first ("tomorrow morning"), then the clock time and the dose
-                const words = whenWords(dueTs, nd);
-                sub = [words === 'now' ? 'due now' : words, D.fmtTimeStr(nd.time, set), D.fmtDoseCount(m, nd.dose, S.state.pens)].join(' · ');
-            }
-            // "Log now" logs the usual dose at the moment of the press, no form. It is
-            // for a dose that may be taken now: an as-needed med, or a scheduled dose that
-            // is due (the Due now list is off). A scheduled dose that is not due yet, or
-            // one so late that its guidance says skip, has no button: its row opens the
-            // form, which says why.
-            // An overdue dose gets it only while its missed-dose guidance says to take it.
-            const mayNow = prn || (late ? window.DueNow.lateTakeOk(late) : Number.isFinite(dueTs) && dueTs - nowMs <= leadMs);
-            const nowDose = mayNow ? usualDose(m, nd) : null;
-            const id = escapeHtml(m.id);
-            return `<div class="sheet-row${nowDose != null ? ' has-now' : ''}" data-sheet-row="${id}">
-                <button type="button" class="sheet-open" data-sheet-med="${id}" title="Open the full form">
-                    <span class="ml-dot" style="background:${escapeHtml(m.color || '#5fc8c8')}"></span>
-                    <span class="sheet-text">
-                        <span class="sheet-main">${escapeHtml(m.name)}</span>
-                        <span class="sheet-sub ${late ? 'txt-danger' : ''}">${escapeHtml(sub)}</span>
-                    </span>
-                    ${nowDose == null ? `<span class="sheet-chev" aria-hidden="true">›</span>` : ''}
-                </button>
-                ${nowDose != null ? `<button type="button" class="btn small sheet-now" data-sheet-now="${id}"
-                    title="Logs ${escapeHtml(D.fmtDoseCount(m, nowDose, S.state.pens))} at the time you press"
-                    aria-label="Log ${escapeHtml(D.fmtDoseCount(m, nowDose, S.state.pens))} of ${escapeHtml(m.name)} now">Log now</button>` : ''}
-            </div>`;
-        };
-        const sched = laterMeds.filter(m => !D.isPRN(m)).map(rowHtml).join('');
-        const prnRows = laterMeds.filter(m => D.isPRN(m)).map(rowHtml).join('');
-        const rows = sched + prnRows;
-        const sec = (label, html) => html ? `<div class="sheet-sec-label">${label}</div><div class="sheet-rows">${html}</div>` : '';
-        const hasOther = pain || checkinDue || set.weightTrackingEnabled !== false || labs || missedN || (medsOn && !meds.length);
-        openModal({
-            title: 'Log…',
-            bodyHtml: `${medsOn ? window.DueNow.sheetHtml() : ''}${rows ? sec(dueItems.length ? 'Due later' : 'Medications', sched) + sec('As needed', prnRows) : ''}${hasOther ? `<div class="sheet-sec-label">Other</div><div class="sheet-chips">
-                ${set.weightTrackingEnabled !== false ? `<button type="button" class="chip sheet-chip" data-sheet-weight>${Icons.scale}<span class="sheet-main">Weight</span></button>` : ''}
-                ${missedN ? `<button type="button" class="chip sheet-chip" data-sheet-missed>${Icons.history}<span class="sheet-main">Missed doses</span>
-                    <span class="sheet-sub txt-danger">${missedN} in the last 7 days</span></button>` : ''}
-                ${pain ? `<button type="button" class="chip sheet-chip" data-sheet-pain>${Icons.pain}<span class="sheet-main">Pain</span></button>` : ''}
-                ${checkinDue ? `<button type="button" class="chip sheet-chip" data-sheet-checkin>${Icons.check}<span class="sheet-main">Daily pain check-in</span>
-                    <span class="sheet-sub">not done today</span></button>` : ''}
-                ${labs ? `<button type="button" class="chip sheet-chip" data-sheet-labs>${window.LabsView ? window.LabsView.flask : Icons.chart}<span class="sheet-main">Blood test</span>
-                    <span class="sheet-sub">experimental</span></button>` : ''}
-                ${medsOn && !meds.length ? `<button type="button" class="chip sheet-chip" data-sheet-addmed>${Icons.plus}<span class="sheet-main">Add a medication</span></button>` : ''}
-            </div>` : ''}`,
-            onMount(modal, close) {
-                modal.addEventListener('click', e => {
-                    // a name in the Due now list opens the full form (due-now.js does
-                    // that); this sheet only has to get out of its way
-                    if (e.target.closest('[data-due="open"]')) { close(); return; }
-                    const nowBtn = /** @type {HTMLElement|null} */ (e.target.closest('[data-sheet-now]'));
-                    if (nowBtn) {
-                        const id = nowBtn.dataset.sheetNow;
-                        if (logNow(id)) {
-                            const row = modal.querySelector(`[data-sheet-row="${CSS.escape(id)}"]`);
-                            if (row) {
-                                const sub = row.querySelector('.sheet-sub');
-                                if (sub) { sub.textContent = 'logged just now'; sub.classList.remove('txt-danger'); }
-                                nowBtn.remove();
-                            }
-                            window.DueNow.refresh();
-                        } else {
-                            // not allowed yet, or a dose is already there: the form explains
-                            close();
-                            logDose(null, { medId: id });
-                        }
-                        return;
-                    }
-                    const medBtn = e.target.closest('[data-sheet-med]');
-                    if (medBtn) {
-                        const id = medBtn.dataset.sheetMed;
-                        close();
-                        logDose(null, { medId: id });
-                        return;
-                    }
-                    if (e.target.closest('[data-sheet-weight]')) { close(); logWeight(); }
-                    if (e.target.closest('[data-sheet-pain]')) { close(); M().logPain(); }
-                    if (e.target.closest('[data-sheet-checkin]')) { close(); M().painCheckin(); }
-                    if (e.target.closest('[data-sheet-labs]')) { close(); M().logLab(); }
-                    if (e.target.closest('[data-sheet-addmed]')) { close(); M().addMed(); }
-                    if (e.target.closest('[data-sheet-missed]')) { close(); catchUp(null); }
-                });
-            },
-        });
     }
 
     // ------------------------------------------------
@@ -980,7 +871,7 @@
     // ------------------------------------------------
     /**
      * Every missed scheduled dose in the last 7 days, for one med or for all the meds
-     * being taken (no med: the Log sheet's "Missed doses"). PRN meds have no schedule,
+     * being taken (no med: the Log page's "Missed doses"). PRN meds have no schedule,
      * so nothing of theirs is ever missed.
      * @param {Med|null} [only]
      * @returns {{med: Med, sl: any}[]} oldest first
@@ -1128,5 +1019,5 @@
 
     // Each file adds to the shared namespace rather than replacing it, so app.js can
     // keep one reference and the load order below stops mattering.
-    Object.assign(window.Modals = window.Modals || {}, { logDose, logSheet, logWeight, backfill, catchUp, missedCount });
+    Object.assign(window.Modals = window.Modals || {}, { logDose, logNow, slotOf, usualDose, logWeight, backfill, catchUp, missedCount });
 })();

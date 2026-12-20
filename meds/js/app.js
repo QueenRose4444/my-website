@@ -69,6 +69,8 @@
         page: 'dashboard',
         // Where the Blood tests page's Back goes: it has no place in the nav.
         labsFrom: 'dashboard',
+        // Where the Log page's Back (and Escape, and the phone's Back key) goes.
+        logFrom: 'dashboard',
 
         applyTheme() {
             const set = window.Store.state.settings;
@@ -84,27 +86,68 @@
             html.style.setProperty('--accent-text', c.text);
         },
 
-        setPage(page) {
-            if (page === 'labs' && this.page !== 'labs') this.labsFrom = this.page;
+        /**
+         * Show a page. A page with a Back of its own (Blood tests, Log) remembers where it
+         * was opened from; `opts.back` is a Back to such a page, which keeps what it
+         * remembered (otherwise Back from Log to Blood tests would make Blood tests'
+         * Back go to Log, and round again).
+         * @param {string} page
+         * @param {{back?: boolean}} [opts]
+         */
+        setPage(page, opts) {
+            if (!(opts && opts.back)) {
+                if (page === 'labs' && this.page !== 'labs') this.labsFrom = this.page;
+                if (page === 'log' && this.page !== 'log') this.logFrom = this.page;
+            }
             this.page = page;
             window.Views.local.pickingNextDose = false;
             this.render();
             window.scrollTo({ top: 0 });
         },
 
+        /** Open the Log page (log-page.js), from the Log buttons and anything else
+         *  that means "log something". */
+        openLog() { window.LogPage.open(); },
+
+        /** Can this page be shown now? (Its feature may be switched off.) */
+        pageOn(page) {
+            const set = window.Store ? window.Store.state.settings : {};
+            if (page === 'meds' || page === 'calendar') return set.medsTrackingEnabled !== false;
+            if (page === 'labs') return !!(set.labsTrackingEnabled && window.LabsView);
+            if (page === 'log') return !!(window.LogPage && window.LogPage.hasAnything());
+            return true;
+        },
+
+        /** Where a Back goes: the page it was opened from, while that can still be shown; else Home. */
+        backFrom(from) {
+            return from && from !== this.page && this.pageOn(from) ? from : 'dashboard';
+        },
+
         render() {
             // With medications switched off, their pages leave the nav and cannot be shown.
             const medsOn = !window.Store || window.Store.state.settings.medsTrackingEnabled !== false;
             $$('[data-page="meds"], [data-page="calendar"]').forEach(b => { b.style.display = medsOn ? '' : 'none'; });
-            // The Blood tests page exists only while the feature is switched on. Checked
-            // first: the page it falls back to may itself be one that is switched off.
-            if (this.page === 'labs' && !(window.Store && window.Store.state.settings.labsTrackingEnabled && window.LabsView)) this.page = this.labsFrom || 'dashboard';
-            if (!medsOn && (this.page === 'meds' || this.page === 'calendar')) this.page = 'dashboard';
+            // A page whose feature is switched off while it is shown (Blood tests, the
+            // Log page with nothing tracked, Meds) falls back to where it was opened from
+            // when that can still be shown, else Home.
+            for (let i = 0; i < 3 && !this.pageOn(this.page); i++) {
+                const from = this.page === 'labs' ? this.labsFrom : this.page === 'log' ? this.logFrom : 'dashboard';
+                this.page = from && from !== this.page ? from : 'dashboard';
+            }
+            if (!this.pageOn(this.page)) this.page = 'dashboard';
             // nav active states
             $$('[data-page]').forEach(b => {
                 const here = b.dataset.page === this.page;
                 b.classList.toggle('active', here);
                 if (here) b.setAttribute('aria-current', 'page');
+                else b.toggleAttribute('aria-current', false);
+            });
+            // the Log page has no data-page button: the two Log buttons stand for it
+            ['navLog', 'navLogDesk'].forEach(id => {
+                const b = document.getElementById(id);
+                if (!b) return;
+                b.classList.toggle('active', this.page === 'log');
+                if (this.page === 'log') b.setAttribute('aria-current', 'page');
                 else b.toggleAttribute('aria-current', false);
             });
             const main = $('#appMain');
@@ -116,6 +159,7 @@
                 else if (this.page === 'calendar') V.renderCalendar(main);
                 else if (this.page === 'meds') V.renderMeds(main);
                 else if (this.page === 'labs') window.LabsView.render(main);
+                else if (this.page === 'log') window.LogPage.render(main);
                 else V.renderDashboard(main);
             };
             window.UI.keepFocus(main, redraw);
@@ -217,7 +261,7 @@
                     V.local.bannerDismissed = true;
                     App.render();
                     break;
-                case 'log-entry': M.logDose(); break;
+                case 'log-entry': App.openLog(); break;
                 case 'log-weight': M.logWeight(); break;
                 case 'bmi-info': M.bmiInfo(); break;
                 case 'substance-info': M.substanceInfo(el.dataset.sub, id); break;
@@ -410,7 +454,7 @@
                     App.setPage('labs');
                     break;
                 case 'labs-back':
-                    App.setPage(App.labsFrom && App.labsFrom !== 'labs' ? App.labsFrom : 'dashboard');
+                    App.setPage(App.backFrom(App.labsFrom), { back: true });
                     break;
                 case 'log-lab':
                     M.logLab(null, { analyte: el.dataset.analyte, name: el.dataset.name });
@@ -622,8 +666,8 @@
         wire('logoutButton', () => window.Store.auth.logout());
         wire('settingsBtn', () => window.Modals.settingsDrawer());
         wire('settingsBtnMobile', () => window.Modals.settingsDrawer());
-        wire('navLog', () => window.Modals.logSheet());
-        wire('navLogDesk', () => window.Modals.logSheet());
+        wire('navLog', () => App.openLog());
+        wire('navLogDesk', () => App.openLog());
         wire('themeBtn', () => {
             window.Store.update(s => { s.settings.theme = s.settings.theme === 'dark' ? 'light' : 'dark'; });
             App.applyTheme();

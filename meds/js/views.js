@@ -41,7 +41,7 @@
         // advice. Everything downstream already handles a null prediction, because
         // that is also what a med with no history looks like.
         // the slot Due now shows (moved past missed ones to today's), so the card, the
-        // list, the Log sheet and the form agree on what is due and what is late
+        // list, the Log page and the form agree on what is due and what is late
         const nextDose = (med && !med.stoppedAt) ? window.DueNow.slotNd(med) : null;
         const targetDose = med ? (med.preferredNextDose != null ? med.preferredNextDose : (lastEntry ? lastEntry.dose : null)) : null;
 
@@ -1070,7 +1070,7 @@
                 <div class="dim-sm">Turn on medications, weight or pain in Settings.</div></div>` : ''}
             ${stoppedView || (showPain && !showMeds) ? `<div class="quick-row single">
                 ${stoppedView
-                    // A stopped med is not logged from here, the same as the Log sheet: it
+                    // A stopped med is not logged from here: it
                     // is started again first.
                     ? `<button class="quick-btn" data-action="resume-med" data-id="${escapeHtml(d.med.id)}">
                     <span class="qicon">${Icons.refresh}</span>

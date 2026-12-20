@@ -44,7 +44,7 @@
             K.row('All-meds table, when viewing all meds', K.toggle('showOverview', !!set.showOverview)),
         ].join('');
         const dueNow = K.row('Due now list', K.toggle('dueNowList', set.dueNowList !== false),
-            { note: set.dueNowList !== false ? 'Doses that are due, each with a Taken button' : 'Off: due doses are not listed on Home' });
+            { note: set.dueNowList !== false ? 'Doses that are due, each with a Taken button' : 'Off: due doses are listed on the Log page only' });
 
         const html = [
             K.panel(ctx, {
