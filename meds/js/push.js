@@ -451,7 +451,20 @@
                 // by the day, the same as every other once-a-day reminder.
                 let ts = new Date(nd.date).getTime();
                 const planned = Array.isArray(nd.following) ? [ts].concat(nd.following) : null;
-                for (let i = 0; i < 3 && ts <= horizon; i++) {
+                // Missed more than one dose: start from the latest occurrence that is
+                // not in the future, not from the one after the last logged dose.
+                // Stepping only 3 on from that went silent after two missed days: every
+                // reminder was in the past, so a daily med never reminded again until a
+                // dose was logged by hand.
+                const stepMs = Math.max(0.25, freq) * 86400000;
+                // That occurrence is usually past and answers nothing, so it gets a 4th
+                // try: three ahead, the same as for a med taken on time.
+                let tries = 3;
+                if (!planned && ts < now - stepMs) {
+                    ts += Math.floor((now - ts) / stepMs) * stepMs;
+                    tries = 4;
+                }
+                for (let i = 0; i < tries && ts <= horizon; i++) {
                     if (planned) { if (planned[i] == null) break; ts = planned[i]; if (ts > horizon) break; }
                     // Keyed by the DAY it is due, not its place in this list: a key
                     // like "the next one" is the same every week, and a Taken from
@@ -472,7 +485,7 @@
                             ...(at.repeat ? { repeat: at.repeat } : {}),
                         });
                     }
-                    ts += Math.max(0.25, freq) * 86400000;
+                    ts += stepMs;
                 }
             }
 
