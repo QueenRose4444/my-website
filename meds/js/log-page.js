@@ -182,7 +182,9 @@
         const prn = live.filter(m => D.isPRN(m));
         const tiles = tilesHtml(t, live, stopped);
         // where Back goes: the page it came from, while that page can still be shown
-        const from = PAGE_NAMES[backTarget()] || 'Home';
+        const to = backTarget();
+        const backMed = to === 'med' ? st.meds.find(m => m.id === window.App.medId) : null;
+        const from = backMed ? backMed.name : PAGE_NAMES[to] || 'Home';
         const date = D.fmtDayLong(now, set);
 
         main.innerHTML = `<div class="log-page" data-log-page>

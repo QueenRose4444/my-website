@@ -37,6 +37,14 @@ declare global {
         LabsView: any;
         /** log-page.js — the Log page: take now, coming up, as needed, everything else. */
         LogPage: any;
+        /** modals-med.js — the medication form's fields and rules, shared by the dialog and the med page. */
+        MedForm: any;
+        /** meds-page.js — the Meds list: one row per med, stopped meds, the trash. */
+        MedsPage: any;
+        /** med-page.js — one medication's own page: when, dose, supply, and the rest folded. */
+        MedPage: any;
+        /** history-page.js — History: doses by day, weight, pain and supply. */
+        HistoryPage: any;
         /** report.js — the doctor-visit spreadsheet. */
         Report: any;
         /** pk.js — the Bateman one-compartment model. */

@@ -71,6 +71,9 @@
         labsFrom: 'dashboard',
         // Where the Log page's Back (and Escape, and the phone's Back key) goes.
         logFrom: 'dashboard',
+        // The medication a med page shows (med-page.js), and where its Back goes.
+        medId: null,
+        medFrom: 'meds',
 
         applyTheme() {
             const set = window.Store.state.settings;
@@ -91,13 +94,17 @@
          * was opened from; `opts.back` is a Back to such a page, which keeps what it
          * remembered (otherwise Back from Log to Blood tests would make Blood tests'
          * Back go to Log, and round again).
+         * Leaving a med page with unsaved changes asks first (`opts.leave` once it has).
          * @param {string} page
-         * @param {{back?: boolean}} [opts]
+         * @param {{back?: boolean, leave?: boolean}} [opts]
          */
         setPage(page, opts) {
+            if (this.page === 'med' && page !== 'med' && !(opts && opts.leave) && window.MedPage
+                && window.MedPage.holdLeave(() => this.setPage(page, Object.assign({}, opts, { leave: true })))) return;
             if (!(opts && opts.back)) {
                 if (page === 'labs' && this.page !== 'labs') this.labsFrom = this.page;
                 if (page === 'log' && this.page !== 'log') this.logFrom = this.page;
+                if (page === 'med' && this.page !== 'med') this.medFrom = this.page;
             }
             this.page = page;
             window.Views.local.pickingNextDose = false;
@@ -113,6 +120,8 @@
         pageOn(page) {
             const set = window.Store ? window.Store.state.settings : {};
             if (page === 'meds' || page === 'calendar') return set.medsTrackingEnabled !== false;
+            if (page === 'med') return set.medsTrackingEnabled !== false && !!this.medId && !!window.MedPage
+                && !!window.Store && window.Store.state.meds.some(m => m.id === this.medId);
             if (page === 'labs') return !!(set.labsTrackingEnabled && window.LabsView);
             if (page === 'log') return !!(window.LogPage && window.LogPage.hasAnything());
             return true;
@@ -131,15 +140,19 @@
             // Log page with nothing tracked, Meds) falls back to where it was opened from
             // when that can still be shown, else Home.
             for (let i = 0; i < 3 && !this.pageOn(this.page); i++) {
-                const from = this.page === 'labs' ? this.labsFrom : this.page === 'log' ? this.logFrom : 'dashboard';
+                const from = this.page === 'labs' ? this.labsFrom : this.page === 'log' ? this.logFrom
+                    : this.page === 'med' ? this.medFrom : 'dashboard';
                 this.page = from && from !== this.page ? from : 'dashboard';
             }
             if (!this.pageOn(this.page)) this.page = 'dashboard';
             // nav active states
             $$('[data-page]').forEach(b => {
                 const here = b.dataset.page === this.page;
-                b.classList.toggle('active', here);
+                // a medication's own page is inside Meds
+                const inside = this.page === 'med' && b.dataset.page === 'meds';
+                b.classList.toggle('active', here || inside);
                 if (here) b.setAttribute('aria-current', 'page');
+                else if (inside) b.setAttribute('aria-current', 'true');
                 else b.toggleAttribute('aria-current', false);
             });
             // the Log page has no data-page button: the two Log buttons stand for it
@@ -155,9 +168,10 @@
             // keepFocus: the page is rebuilt on every store change, so a keyboard user's
             // focus is put back on the equivalent control instead of dropping to <body>.
             const redraw = () => {
-                if (this.page === 'history') V.renderHistory(main);
+                if (this.page === 'history') window.HistoryPage.render(main);
                 else if (this.page === 'calendar') V.renderCalendar(main);
-                else if (this.page === 'meds') V.renderMeds(main);
+                else if (this.page === 'meds') window.MedsPage.render(main);
+                else if (this.page === 'med') window.MedPage.render(main);
                 else if (this.page === 'labs') window.LabsView.render(main);
                 else if (this.page === 'log') window.LogPage.render(main);
                 else V.renderDashboard(main);
@@ -223,21 +237,7 @@
             switch (act) {
                 case 'select-med':
                     // picking a med on Home is the same as choosing it in Viewing
-                    V.local.historyAllMeds = false;
-                    V.local.historyPage = 0;
                     S().update(s => viewOnly(s, id));
-                    break;
-                case 'select-med-page':
-                    // History and the Meds page pick the same med Home views, so the
-                    // level card follows too (one rule: viewOnly)
-                    V.local.historyAllMeds = false;
-                    V.local.historyPage = 0;
-                    S().update(s => viewOnly(s, id));
-                    break;
-                case 'history-all':
-                    V.local.historyAllMeds = true;
-                    V.local.historyPage = 0;
-                    App.render();
                     break;
                 case 'history-page':
                     V.local.historyPage = Math.max(0, (V.local.historyPage || 0) + Number(el.dataset.dir));
@@ -515,10 +515,6 @@
                         S().clearEstimated();
                     break;
                 }
-                case 'toggle-containers':
-                    V.local.expandedMedId = V.local.expandedMedId === id ? null : id;
-                    App.render();
-                    break;
                 case 'toggle-container-group': {
                     const key = el.dataset.key;
                     const cur = V.local.penGroups[key] != null
