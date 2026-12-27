@@ -1047,6 +1047,7 @@
         const stoppedView = showMeds && !allMode && d.med && d.med.stoppedAt;
 
         el.innerHTML = `
+            ${window.AppInfo.homeHtml()}
             ${showMeds ? HC.viewingHtml(d, allMode) : ''}
             ${allMode || !showMeds ? '' : bannerHtml(d)}
             ${!showMeds && !showWeight && !showPain ? `<div class="card empty"><div class="em-title">Nothing is being tracked</div>

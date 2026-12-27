@@ -1,7 +1,7 @@
 // ================================================
 // log-page.js — the Log page, opened by the Log button (the centre of the phone's
 // bottom bar, the Log button in the desktop bar). In order: what to take now, each
-// with one main button; what is coming up, in words, with no button; as-needed meds,
+// with its main buttons; what is coming up, in words, with no button; as-needed meds,
 // the only rows with a one-press "Log now"; tiles for everything else; and a line
 // for stopped meds. Back (the arrow, Escape, or the phone's Back key, which the app
 // sends here) returns to the page it was opened from.
@@ -187,7 +187,7 @@
         const from = backMed ? backMed.name : PAGE_NAMES[to] || 'Home';
         const date = D.fmtDayLong(now, set);
 
-        main.innerHTML = `<div class="log-page" data-log-page>
+        const html = `<div class="log-page" data-log-page>
             <div class="log-head">
                 <button type="button" class="icon-btn log-back" data-log-back aria-label="Back to ${escapeHtml(from)}" title="Back to ${escapeHtml(from)}">${Icons.chevL}</button>
                 <div class="log-head-text">
@@ -202,6 +202,8 @@
             ${stopped.length ? `<p class="log-stopped" data-log-stopped-line>Stopped: ${stopped.map(m => escapeHtml(m.name)).join(', ')}.
                 <button type="button" class="link log-stopped-btn" data-log-stopped>Log a dose anyway</button></p>` : ''}
         </div>`;
+        DN().holdIfMoved(main.querySelector('[data-log-page]'), html);
+        main.innerHTML = html;
     }
 
     /** Pick a med, then its form: "Earlier dose" (any med) or a stopped one. */
@@ -288,7 +290,9 @@
         if (d.logNow) {
             // one press, or (a minimum gap, a daily limit) the form, which says why;
             // saving it there always records the dose
-            if (!M().logNow(d.logNow)) M().logDose(null, { medId: d.logNow });
+            if (DN().settling()) return;      // a second tap, just after a dose was logged
+            if (M().logNow(d.logNow)) DN().settle();
+            else M().logDose(null, { medId: d.logNow });
             return;
         }
         if (d.logStopped != null) { pickMed('stopped'); return; }

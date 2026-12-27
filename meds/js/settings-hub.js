@@ -1,5 +1,5 @@
 // ================================================
-// settings-hub.js — the Settings drawer: a hub of six rows, each with a live
+// settings-hub.js — the Settings drawer: a hub of rows, each with a live
 // status, each opening its section in place. Back (the arrow, Escape, or the
 // phone's Back key, which the app turns into Escape) steps up one level: a
 // sub-screen to its section, a section to the hub, the hub closes the drawer.
@@ -90,6 +90,12 @@
             draw();
             drawer.scrollTop = 0;
             focusFirst(null);
+            entered();
+        };
+        /** Tell a section it was opened. */
+        const entered = () => {
+            const sec = K.section(stack[stack.length - 1]);
+            if (sec && sec.enter) sec.enter(ctx);
         };
         /** One level up; from the hub, close. Focus goes to the row that was opened. */
         const up = () => {
@@ -196,6 +202,7 @@
         draw();
         if (stack.length) focusFirst(null);
         else drawer.focus({ preventScroll: true });
+        entered();
     }
 
     Object.assign(window.Modals = window.Modals || {}, { settingsDrawer });

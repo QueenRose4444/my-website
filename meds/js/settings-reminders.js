@@ -116,11 +116,11 @@
                 ${isDefault ? '' : '<div class="chip-grp" style="margin-top:8px"><button type="button" class="btn small ghost" data-act="period-reset">Back to Morning and Night</button></div>'}`,
             }),
             K.panel(ctx, {
-                id: 'takenBlock', label: '"Taken" logs the time', scope: 'account',
-                help: 'The Taken button on a due dose says the time it logs. The ⋯ beside it has the other time, Other time… and Skip. The same choice sets what "All taken" and the Taken on a reminder log.',
+                id: 'takenBlock', label: 'Taken on a reminder logs', scope: 'account',
+                help: 'A reminder has one Taken button, so choose the time it logs. In the app, a due dose has a button for each: "Took it" with the time it was due, and "Taking it now".',
                 body: K.chipRow('', K.chip('reminderTakenAt', 'due', 'the time it was due', takenAt)
                     + K.chip('reminderTakenAt', 'tap', 'the time I press', takenAt),
-                { id: 'reminderTakenRow', note: 'Used by the Taken buttons and the reminder.' }),
+                { id: 'reminderTakenRow' }),
             }),
             `<div class="set-list set-list-solo">${K.link('reminders/advanced', 'Advanced reminders', escapeHtml(advancedStatus(set)))}</div>`,
         ].join('');
@@ -313,7 +313,7 @@
 
     K.add({
         id: 'reminders', title: 'Reminders', icon: 'bell', group: 1, order: 1,
-        status, advancedStatus, nextReminder, periodRange, pushActive,
+        status, advancedStatus, nextReminder, whenWords, periodRange, pushActive,
         view(ctx, sub) {
             if (!sub) return mainView(ctx);
             if (sub === 'advanced') return advancedView(ctx);

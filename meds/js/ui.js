@@ -272,7 +272,7 @@
      * Put focus on the control `key` (see focusKey) names inside `container`, or the
      * nearest thing still there: the first control in its closest surviving ancestor,
      * then in the container, then the container itself. A control marked
-     * [data-refocus-skip] (one that logs at a single press, like "All 2 taken") is never
+     * [data-refocus-skip] (one that logs at a single press, like "All 2 now") is never
      * such a stand-in: one more Enter there would log something that was not chosen.
      * @param {{sel:string, idx:number, up:string[]}} key
      * @param {HTMLElement} container

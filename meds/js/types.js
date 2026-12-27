@@ -378,6 +378,26 @@
  *                                      device blob, so it never syncs
  */
 
+/**
+ * What the phone app answers to Push.appInfo(). Times are in ms; null is "not known".
+ *
+ * @typedef {Object} AppInfoAnswer
+ * @property {string} version
+ * @property {number|string} [build]
+ * @property {string} [android]
+ * @property {string} [device]
+ * @property {boolean|null} [notificationsAllowed]
+ * @property {boolean|null} [exactAlarms]          reminders may come at an exact time
+ * @property {boolean|null} [exactAlarmsFixed]     Android lets nobody turn that off
+ * @property {boolean|null} [batteryUnrestricted]  battery saving does not hold it back
+ * @property {number|null} [alarms]      reminders set on the phone
+ * @property {number|null} [firstAlarm]
+ * @property {number|null} [lastAlarm]
+ * @property {number|null} [lastSync]
+ * @property {number|null} [lastRun]     the last background run
+ * @property {number} [waiting]          button presses not applied yet
+ */
+
 // NO `export` and no `import` in this file, deliberately. Adding either makes it a
 // module, and typedefs in a module are private to it — every other file here is a
 // plain script, so the types would silently stop applying anywhere.

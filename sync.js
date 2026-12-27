@@ -783,7 +783,17 @@
     this._localAtKey = 'syncwip_' + environment + '_' + this.appName + '_localAt';
     this._resolvedKey = 'syncwip_' + environment + '_' + this.appName + '_resolved';
     this._undoKey = 'syncwip_' + environment + '_' + this.appName + '_undo';
+    // The version again, written only when the copies were compared at it. Earlier
+    // releases stored the version itself as soon as it was read.
+    this._checkedKey = 'syncwip_' + environment + '_' + this.appName + '_checked';
+    // Whose account the version and the base belong to, and a replacement still to send.
+    this._ownerKey = 'syncwip_' + environment + '_' + this.appName + '_owner';
+    this._replaceKey = 'syncwip_' + environment + '_' + this.appName + '_replace';
     this._deviceKey = 'syncwip_' + environment + '_device';
+
+    // Which open page stored its copy of the state last (see _storeRecord).
+    this._pageKey = 'syncwip_' + environment + '_' + this.appName + '_page';
+    this._page = 'p' + Math.random().toString(36).slice(2, 12);
 
     // State adapter. Without one, this module owns the state and persists it locally.
     this._ownsState = !(options.getState && options.setState);
@@ -793,7 +803,7 @@
       this.getState = function () { return self._state; };
       this.setState = function (s) {
         self._state = s;
-        writeJson(self._stateKey, s);
+        self.localSaved(writeJson(self._stateKey, s));
       };
     } else {
       this.getState = options.getState;
@@ -842,20 +852,55 @@
     /** 'local' | 'syncing' | 'synced' | 'error' | 'conflict' */
     this.syncStatus = 'local';
     this.version = Number(localStorage.getItem(this._versionKey)) || 0;
+    this._owner = localStorage.getItem(this._ownerKey);
+    /** This page's own base. Another tab, or the app's background run, may store a newer
+     *  one meanwhile; compared with THAT, entries this page never saw read as deleted. */
+    this._base = this.collections.length ? this._loadBase() : null;
+    /** Has this device's copy been compared with the account at `version`? */
+    this._compared = this.version > 0
+      && (localStorage.getItem(this._checkedKey) === String(this.version)
+        || (!!this._base && this._base.version === this.version));
+    /** What a restart may rely on: {version, checked}. */
+    this._record = { version: this.version, checked: this._compared };
     /** null until we have seen a response; true once the worker answers with {data,version}. */
     this.versioned = null;
 
     this._dirty = false;
     this._saveTimer = null;
     this._pendingServerState = null;
+    /** Syncs, saves and answers take turns (see _turn): the end of the last one. */
+    this._last = Promise.resolve();
+    /** The account the running turn is for; undefined between turns. */
+    this._who = undefined;
+    /** A sync that is waiting for its turn or reading: {who, run}, or null. */
+    this._syncing = null;
+    /** Ends the request that is out now, if any. */
+    this._cancel = null;
+    this.readTimeoutMs = isSafeInt(options.readTimeoutMs) ? options.readTimeoutMs : 30000;
+    this.writeTimeoutMs = isSafeInt(options.writeTimeoutMs) ? options.writeTimeoutMs : 60000;
     this._pendingServerVersion = 0;
     /** When the account copy in a pending conflict was last saved (ms), if known. */
     this._pendingServerAt = null;
     this._resolving = false;
-    /** Set by replaceAll(): the next save is a whole-state replacement, not edits. */
-    this._replaceMarker = null;
+    /** Operations sent without an answer: they may have arrived. [{from, ops, state}] */
+    this._unanswered = [];
+    /** A question was parked in this turn and is asked after it. */
+    this._toAsk = false;
+    /** The copy the open question is about: {state, version}. */
+    this._asked = null;
+    /** Set by replaceAll(): the next save is a whole-state replacement, not edits.
+     *  {marker, who, over}: whose account, and the version it was chosen over (null:
+     *  not known yet). Stored, or a restart would turn it into ordinary deletions. */
+    this._replacing = readReplacing(readJson(this._replaceKey, null));
+    // What was just read belongs to the copy this page has just read.
+    if (this._ownsState || localStorage.getItem(this._pageKey) !== null) this._claimStorage();
     /** Another device replaced everything; what that costs THIS device. */
     this._pendingReplaceNotice = null;
+  }
+
+  function readReplacing(rec) {
+    return rec && typeof rec === 'object' && rec.marker && typeof rec.marker === 'object'
+      && (rec.over === null || isSafeInt(rec.over)) ? rec : null;
   }
 
   SyncClient.prototype._loadDeviceId = function () {
@@ -873,9 +918,57 @@
     if (this.onStatus) { try { this.onStatus(status); } catch (e) { console.error(e); } }
   };
 
+  /**
+   * The version this device's copy was last compared with, or saved as. Merely having
+   * READ a version is not that: a save sent at a version whose contents nobody looked
+   * at is accepted, and replaces them. So only a finished comparison, an answer to the
+   * question, or a save that landed comes through here.
+   */
   SyncClient.prototype._setVersion = function (version) {
     this.version = Number(version) || 0;
-    try { localStorage.setItem(this._versionKey, String(this.version)); } catch (e) { /* quota */ }
+    this._compared = this.version > 0;
+    this._record = { version: this.version, checked: this._compared };
+    this._storeRecord();
+  };
+
+  SyncClient.prototype._claimStorage = function () {
+    try { localStorage.setItem(this._pageKey, this._page); } catch (e) { /* quota */ }
+  };
+
+  /**
+   * Version, base, owner and a replacement still to send: what a restart needs to know
+   * about the stored copy of the state. Two pages can be open on it (two tabs, or the
+   * app and its background run), each with a copy of its own, and the copy in storage is
+   * the one stored last. So only the page that stored it writes these; next to another
+   * page's copy they would turn what that page never saw into deletions. The other page
+   * writes its own when it next stores its copy (localSaved).
+   */
+  SyncClient.prototype._storeRecord = function () {
+    var ok = this._localStored !== false;       // a copy that did not fit is not there
+    try {
+      var page = localStorage.getItem(this._pageKey);
+      if (page !== null && page !== this._page) return false;
+      // First what must not outlive a write that fails: removing needs no space.
+      localStorage.removeItem(this._checkedKey);
+      if (!this._replacing) localStorage.removeItem(this._replaceKey);
+      else if (!writeJson(this._replaceKey, this._replacing)) ok = false;
+      if (this._owner) localStorage.setItem(this._ownerKey, this._owner);
+      localStorage.setItem(this._versionKey, String(this._record.version));
+      if (ok && this._record.checked) localStorage.setItem(this._checkedKey, String(this._record.version));
+    } catch (e) { ok = false; }
+    // A replacement that is forgotten at the restart must not come back as edits.
+    if (ok && this._base && this._base !== this._baseStored) ok = writeJson(this._baseKey, this._base);
+    if (ok && this._base) { this._baseStored = this._base; return true; }
+    this._baseStored = null;
+    try { localStorage.removeItem(this._baseKey); } catch (e) { /* nothing else to do */ }
+    return ok;
+  };
+
+  /** Both copies are known to agree, or to have been told apart, at this version. */
+  SyncClient.prototype._agree = function (version) {
+    this._setVersion(version);
+    this._unanswered = this._unanswered.filter(function (u) { return u.from >= version; });
+    this._compared = true;       // also at version 0, an account nothing was saved to yet
   };
 
   SyncClient.prototype.isLoggedIn = function () { return !!(this.auth && this.auth.isLoggedIn()); };
@@ -917,7 +1010,10 @@
    * guessing at.
    */
 
-  SyncClient.prototype._readBase = function () {
+  /** A copy, so that nothing taken out of it can change it later. */
+  SyncClient.prototype._readBase = function () { return this._base ? cloneState(this._base) : null; };
+
+  SyncClient.prototype._loadBase = function () {
     var rec = readJson(this._baseKey, null);
     if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return null;
     if (rec.fmt !== BASE_FORMAT) return null;
@@ -932,17 +1028,38 @@
     if (!this.collections.length) return false;
     var snapshot = cloneState(state);
     if (snapshot == null || typeof snapshot !== 'object') { this._clearBase(); return false; }
-    var ok = writeJson(this._baseKey, {
-      fmt: BASE_FORMAT, version: Number(version) || 0, at: Date.now(), state: snapshot,
-    });
-    // A base that failed to store (quota) must not be left as a stale one — the
-    // next diff would be against the wrong ancestor.
-    if (!ok) this._clearBase();
-    return ok;
+    this._base = { fmt: BASE_FORMAT, version: Number(version) || 0, at: Date.now(), state: snapshot };
+    return this._storeRecord();
+  };
+
+  /**
+   * The page stored its copy of the state, or could not (quota). Pages that keep their
+   * own state call this from the function that stores it.
+   */
+  SyncClient.prototype.localSaved = function (ok) {
+    var same = (ok !== false) === (this._localStored !== false);
+    this._localStored = ok !== false;
+    var page = null;
+    try { page = localStorage.getItem(this._pageKey); } catch (e) { /* private mode */ }
+    if (page === this._page && same) return;
+    if (this._localStored && page !== this._page) {
+      this._claimStorage();
+      this._baseStored = null;             // another page's may be there
+    }
+    this._storeRecord();
+  };
+
+  /** The page found no stored copy of its state, or an unreadable one: what is missing
+   *  from it now was not deleted by anybody. */
+  SyncClient.prototype.localMissing = function () {
+    this._clearBase();
+    this._setVersion(0);
+    this._setReplacing(null);
   };
 
   SyncClient.prototype._clearBase = function () {
-    try { localStorage.removeItem(this._baseKey); } catch (e) { /* nothing else to do */ }
+    this._base = null;
+    this._storeRecord();
   };
 
   /**
@@ -960,7 +1077,103 @@
    * Unreadable storage answers TRUE — if we cannot tell, we do not optimise.
    */
   SyncClient.prototype._hasBaseRecord = function () {
+    if (this._base) return true;
     try { return localStorage.getItem(this._baseKey) != null; } catch (e) { return true; }
+  };
+
+  /* ─────────────────────────────── taking turns ───────────────────────────────
+   *
+   * One sync, save or answer at a time, start to end. Each reads the version and the
+   * base, waits for the server, and writes both again; two of them mixed is how a late
+   * answer to one could be taken for an answer to the other. Every request has a time
+   * limit, so a turn always ends. A question to the person is never part of a turn:
+   * it is parked, the turn ends, and then it is asked.
+   *
+   * Methods starting with `_` below run inside a turn; the public ones start one.
+   */
+  SyncClient.prototype._turn = function (work, skipped) {
+    var self = this;
+    var asker = this._account();
+    var run = this._last.then(function () {
+      // Asked for by an account that has signed out since.
+      if (self._account() !== asker) return skipped;
+      self._who = asker;
+      self._checkOwner(self._who);
+      return work();
+    });
+    var ended = function () { self._who = undefined; };
+    this._last = run.then(ended, ended);
+    return run;
+  };
+
+  SyncClient.prototype._turnThenAsk = function (work, skipped) {
+    var self = this;
+    return this._turn(work, skipped).then(function (out) {
+      if (!self._toAsk) return out;
+      self._toAsk = false;
+      return self._raiseConflict().then(function () { return out; });
+    });
+  };
+
+  /** null when signed out, '' when the auth manager cannot say who it is. */
+  SyncClient.prototype._account = function () {
+    if (!this.isLoggedIn()) return null;
+    return (typeof this.auth.userUuid === 'function' && this.auth.userUuid()) || '';
+  };
+
+  /**
+   * The version, the base, an open question and a replacement all belong to one account.
+   * Carried over to another one they would say "nothing changed", or replace it.
+   */
+  SyncClient.prototype._checkOwner = function (who) {
+    if (who === null) return;
+    var other = !!(who && this._owner && this._owner !== who);
+    if (this._replacing && this._replacing.who !== who) { this._setReplacing(null); other = true; }
+    if (other) {
+      this._clearBase();
+      this._setVersion(0);
+      this._unpark();
+      // Copies to go back to and answers about deletions were the other account's too.
+      [this._undoKey, this._resolvedKey].forEach(function (key) {
+        try { localStorage.removeItem(key); } catch (e) { /* private mode */ }
+      });
+      this._pendingItemConflicts = [];
+      this._unanswered = [];
+    }
+    if (who && this._owner !== who) { this._owner = who; this._storeRecord(); }
+  };
+
+  /** One request: {status, ok, body}. Fails when it takes too long, or when the account
+   *  changed while it was out. */
+  SyncClient.prototype._request = function (url, options, ms, alone) {
+    var self = this;
+    var who = alone ? this._account() : this._who;         // alone: not part of a turn
+    return new Promise(function (resolve, reject) {
+      var stop = typeof AbortController === 'function' ? new AbortController() : null;
+      var timer = setTimeout(function () { end(new Error('no answer in ' + ms + ' ms')); }, ms);
+      function end(err, out) {
+        if (timer === null) return;
+        clearTimeout(timer);
+        timer = null;
+        if (self._cancel === cancel) self._cancel = null;
+        if (err && stop) stop.abort();
+        if (!err && self._account() !== who) err = new Error('the account changed');
+        if (err) reject(err); else resolve(out);
+      }
+      function cancel() { end(new Error('the account changed')); }
+      if (!alone) self._cancel = cancel;
+      if (stop) options.signal = stop.signal;
+      new Promise(function (sent) { sent(self.auth.fetchWithAuth(url, options)); }).then(function (res) {
+        return res.json().then(null, function (e) {
+          // Cut off half way, or not from our server at all (a hotspot's sign-in page).
+          // That says nothing about the account; it must never look like an empty one.
+          if (res.ok || res.status === 409) throw e;
+          return null;
+        }).then(function (body) {
+          end(null, { status: res.status, ok: res.ok, body: body });
+        });
+      }).then(null, end);
+    });
   };
 
   /* ─────────────────────────────── reading ─────────────────────────────── */
@@ -975,41 +1188,45 @@
    */
   SyncClient.prototype.fetchFromServer = async function () {
     if (!this.isLoggedIn()) return null;
+    var out = await this._readAccount(true);
+    return out === 'error' || out.state !== null ? out : null;
+  };
+
+  /** 'error', or what fetchFromServer returns, with `state: null` for no usable copy.
+   *  Only reports: nothing on this client changes because something was read. */
+  SyncClient.prototype._readAccount = async function (alone) {
     try {
       // `?v=2` says "I understand the versioned envelope". Without it the worker
       // answers in the pre-envelope shape — which is what keeps /meds/, still on the
       // old client against the live backend, working across the promotion. See
       // handleGetAppData in main-backend-wip/sync-wip.js.
-      var res = await this.auth.fetchWithAuth(this.endpoint + '?v=2', { method: 'GET' });
+      var res = await this._request(this.endpoint + '?v=2', { method: 'GET' }, this.readTimeoutMs, alone);
       if (!res.ok) throw new Error('fetch failed with ' + res.status);
-      var body = await res.json();
+      var body = res.body;
 
-      var raw, ops = [], snapshotVersion = 0, replace = null, updatedAt = null;
+      var out = { state: null, snapshot: null, ops: [], snapshotVersion: 0, replace: null, version: 0, updatedAt: null };
+      var raw = body;
       if (body && typeof body === 'object' && typeof body.version === 'number' && 'data' in body) {
-        updatedAt = parseWhen(body.updatedAt);
-        this.versioned = true;
-        this._setVersion(body.version);
         raw = body.data;
-        ops = Array.isArray(body.ops) ? body.ops : [];
-        snapshotVersion = isSafeInt(body.snapshotVersion) ? body.snapshotVersion : body.version;
-        replace = readReplaceMarker(body.replace);
+        this.versioned = true;
+        out.version = body.version;
+        out.updatedAt = parseWhen(body.updatedAt);
+        out.ops = Array.isArray(body.ops) ? body.ops : [];
+        out.snapshotVersion = isSafeInt(body.snapshotVersion) ? body.snapshotVersion : body.version;
+        out.replace = readReplaceMarker(body.replace);
+      } else if (this.versioned === true) {
+        throw new Error('the account came without a version');
       } else {
         // An older worker (or main-backend-live) that returns the blob bare.
         this.versioned = false;
-        raw = body;
-        snapshotVersion = 0;
       }
-
-      if (raw == null || !this.accept(raw)) return null;
-      return {
-        state: this.normalize(this._materialise(raw, ops)),
-        snapshot: raw,
-        ops: ops,
-        snapshotVersion: snapshotVersion,
-        replace: replace,
-        version: this.version,
-        updatedAt: updatedAt,
-      };
+      if (!this._usable(raw)) {
+        // no copy yet
+      } else {
+        out.snapshot = raw;
+        out.state = this.normalize(this._materialise(raw, out.ops));
+      }
+      return out;
     } catch (e) {
       console.error('[SYNC_WIP] server fetch failed:', e);
       return 'error';
@@ -1069,27 +1286,44 @@
    * Save. Returns true on success, false on failure, and the string 'conflict' when
    * the server has moved on and the difference cannot be reconciled without asking.
    */
-  SyncClient.prototype.saveToServer = async function (attempt) {
-    attempt = attempt || 0;
-    if (!this.isLoggedIn() || !this._dirty) return false;
-    if (attempt > 2) { this._setStatus('error'); return false; }
+  SyncClient.prototype.saveToServer = function () {
+    var self = this;
+    if (!this.isLoggedIn() || !this._dirty) return Promise.resolve(false);
+    // A question is open: the account holds a copy that differs from this one. The
+    // change stays pending; the answer saves, or drops, everything at once.
+    if (this._pendingServerState && !(this._owner && this._account() && this._account() !== this._owner)) {
+      this._setStatus('conflict');
+      return Promise.resolve('conflict');
+    }
+    return this._turnThenAsk(function () {
+      // The turn before this one may have saved it already.
+      return self._dirty ? self._save(0) : self.syncStatus === 'synced';
+    }, false);
+  };
 
-    this._dirty = false;
+  SyncClient.prototype._save = async function (attempt) {
+    if (!this.isLoggedIn()) return false;
+    if (attempt > 2) { this._dirty = true; this._setStatus('error'); return false; }
+    if (this._pendingServerState) { this._dirty = true; this._setStatus('conflict'); return 'conflict'; }
+
+    // This device was not yet compared with the account (its first sync failed, or its
+    // storage was cleared). Knowing the version is not knowing the contents: sent now,
+    // this copy would replace theirs. So sync first, which merges, catches up or asks.
+    if (this._replacing ? this._replacing.over === null : !this._compared) {
+      var found = await this._sync();
+      if (found === 'conflict') return 'conflict';
+      if ((found === 'none' && this.syncStatus === 'error') || !this._compared) { this._dirty = true; return false; }
+      return this._dirty ? this._save(attempt + 1) : this.syncStatus === 'synced';
+    }
+
     this._setStatus('syncing');
-
-    // Freeze what we are sending. The user can keep typing during the round trip;
-    // whatever they do next is a change against THIS, and the base has to agree
-    // with the bytes that actually went up.
-    var sending = cloneState(this.getState());
-    if (sending === null) sending = this.getState();
-
     try {
-      // The first save of a session may not know the current version. Ask, rather
-      // than guessing 0 and eating a pointless 409.
-      if (this.versioned !== false && this.version === 0 && attempt === 0) {
-        var probe = await this.fetchFromServer();
-        if (probe === 'error') throw new Error('could not read current version');
-      }
+      // Freeze what we are sending. The user can keep typing during the round trip;
+      // whatever they do next is a change against THIS, and the base has to agree
+      // with the bytes that actually went up.
+      this._dirty = false;
+      var sending = cloneState(this.getState());
+      if (sending === null) sending = this.getState();
 
       // A WHOLESALE REPLACEMENT IS NOT AN EDIT. Diffing it against the base would
       // turn "use this backup instead" into one `del` per entry the backup does
@@ -1097,10 +1331,18 @@
       // That is how two devices each destroyed the other's medication history.
       // It goes up as a snapshot carrying a marker instead, which lands on the
       // other device as a question rather than as a thousand silent deletions.
-      if (this._replaceMarker) return await this._pushSnapshot(sending, attempt);
+      if (this._replacing) return await this._pushSnapshot(sending, attempt);
 
       var ops = this._pendingOps(sending);
       if (ops) {
+        if (ops.length === 0 && this._unanswered.length) {
+          // Back to what was last agreed on, but a save in between may have arrived
+          // without this device hearing of it. The account has to say.
+          var heard = await this._sync();
+          if (heard === 'conflict') return 'conflict';
+          if (heard === 'none' && this.syncStatus === 'error') { this._dirty = true; return false; }
+          return true;
+        }
         if (ops.length === 0) {
           // Nothing that syncs actually changed — a view-state edit, or a save that
           // raced an identical one. Writing would only churn the version.
@@ -1127,20 +1369,26 @@
   SyncClient.prototype._pendingOps = function (state) {
     if (!this._opsEnabled()) return null;
     var base = this._readBase();
-    if (!base || base.version !== this.version || this.version === 0) return null;
+    if (!base || base.version !== this.version || !this._compared || this.version === 0) return null;
     return diffOps(base.state, state, this.collections, { dev: this.deviceId, ignoreKeys: this.ignoreKeys });
   };
 
   SyncClient.prototype._pushOps = async function (ops, sending, attempt) {
-    var res = await this.auth.fetchWithAuth(this.endpoint, {
-      method: 'PUT',
-      body: JSON.stringify({ ops: ops, baseVersion: this.version }),
-    });
-
-    if (res.status === 409) {
-      var conflict = await res.json();
-      return this._rebaseOnServer(conflict, ops, sending, attempt);
+    var out = { from: this.version, ops: ops, state: sending }, res;
+    try {
+      res = await this._request(this.endpoint, {
+        method: 'PUT',
+        body: JSON.stringify({ ops: ops, baseVersion: this.version }),
+      }, this.writeTimeoutMs);
+    } catch (e) {
+      if (this._unanswered.length > 20) this._unanswered.shift();
+      this._unanswered.push(out);
+      throw e;
     }
+
+    if (res.status === 409) return this._rebaseOnServer(res.body || {}, attempt);
+    // A backup was chosen while the operations were out: what they were for is gone.
+    if (this._replacing && res.status >= 400 && res.status < 500) { this._dirty = true; return this._save(attempt + 1); }
     if (res.status === 413) {
       // The log outgrew the row, or the push was too big. A snapshot replaces both.
       return this._pushSnapshot(sending, attempt + 1);
@@ -1153,67 +1401,87 @@
       this._opsUnsupported = true;
       return this._pushSnapshot(sending, attempt);
     }
-    if (!res.ok) {
-      var errBody = null;
-      try { errBody = await res.json(); } catch (e) { /* no body */ }
-      throw new Error((errBody && errBody.error) || ('save failed with ' + res.status));
-    }
+    if (!res.ok) throw new Error((res.body && res.body.error) || ('save failed with ' + res.status));
 
-    var body = await res.json();
-    this._setVersion(body.version);
-    this._writeBase(sending, body.version);
-    this._setStatus('synced');
+    var body = res.body;
+    if (!body || !isSafeInt(body.version)) throw new Error('save answered without a version');
+    this._landed(sending, body.version);
 
     if (isSafeInt(body.ops) && body.ops > OP_LOG_COMPACT_THRESHOLD) await this._compact(sending);
     return true;
   };
 
+  /**
+   * Did one of the unanswered saves arrive after all? The log says so: a save is only
+   * accepted on top of the version it was made for, and each of its operations moves the
+   * version by one, so they are the ones right after that.
+   * Its operations are then this device's own, and part of the base. Taken for another
+   * device's, they would bring back a dose that was undone here in the meantime.
+   */
+  SyncClient.prototype._foundUnanswered = function (log) {
+    var self = this;
+    var key = function (op) { return stableStringify([op.type, op.coll, op.id, op.item === undefined ? null : op.item]); };
+    return this._unanswered.some(function (u) {
+      if (!self._base || self._base.version !== u.from) return false;
+      var to = u.from + u.ops.length;
+      var there = (log || []).filter(function (op) { return op.v > u.from && op.v <= to; });
+      if (!there.length || there.length !== u.ops.length) return false;
+      var mine = u.ops.map(key).sort().join('\n');
+      if (there.map(key).sort().join('\n') !== mine) return false;
+      self._agree(to);
+      self._writeBase(u.state, to);
+      return true;
+    });
+  };
+
+  /** A save arrived: the account now holds `sent`, at `version`. */
+  SyncClient.prototype._landed = function (sent, version) {
+    // A backup chosen while it was out was chosen over this device's copy, which is
+    // what the account holds now.
+    if (this._replacing && this._replacing.over === this.version) this._replaceOver(version);
+    this._agree(version);
+    this._writeBase(sent, version);
+    this._setStatus('synced');
+  };
+
   SyncClient.prototype._pushSnapshot = async function (sending, attempt) {
-    var res;
+    var res, replacing = this._replacing;
     if (this.versioned === false) {
       // Legacy worker: no version column to check against. Last write wins, as
       // before — the client-side canonical check is the only protection there.
-      res = await this.auth.fetchWithAuth(this.endpoint, {
+      res = await this._request(this.endpoint, {
         method: 'POST',
         body: JSON.stringify(sending),
-      });
+      }, this.writeTimeoutMs);
     } else {
-      var payload = { data: sending, baseVersion: this.version };
+      // A replacement goes out over the copy it was chosen over, and no newer one.
+      var payload = { data: sending, baseVersion: replacing ? replacing.over : this.version };
       // The marker rides with the snapshot so the OTHER devices can tell a
       // replacement apart from an ordinary whole-state save. It survives a 409
       // and the retry that follows, and is only dropped once the replacement has
       // actually landed — or been abandoned in favour of the account copy.
-      if (this._replaceMarker) payload.replace = this._replaceMarker;
-      res = await this.auth.fetchWithAuth(this.endpoint, {
+      if (replacing) payload.replace = replacing.marker;
+      res = await this._request(this.endpoint, {
         method: 'PUT',
         body: JSON.stringify(payload),
-      });
+      }, this.writeTimeoutMs);
     }
 
-    if (res.status === 409) {
-      var conflict = await res.json();
-      return this._handleStaleWrite(conflict, sending, attempt);
-    }
+    if (res.status === 409) return this._handleStaleWrite(res.body || {}, attempt);
 
-    if (!res.ok) {
-      var errBody = null;
-      try { errBody = await res.json(); } catch (e) { /* no body */ }
-      throw new Error((errBody && errBody.error) || ('save failed with ' + res.status));
-    }
+    if (!res.ok) throw new Error((res.body && res.body.error) || ('save failed with ' + res.status));
 
-    var okBody = null;
-    try { okBody = await res.json(); } catch (e) { okBody = null; }
-    if (okBody && typeof okBody.version === 'number') {
-      this._setVersion(okBody.version);
-      this._writeBase(sending, okBody.version);
+    // It landed; from here on these are ordinary edits. Not for a newer replacement,
+    // chosen while this was out.
+    if (replacing && this._replacing === replacing) this._setReplacing(null);
+    if (res.body && typeof res.body.version === 'number') {
+      this._landed(sending, res.body.version);
     } else {
       // A worker that does not report a version leaves us unable to say what the
       // base is; better none than a wrong one.
       this._clearBase();
+      this._setStatus('synced');
     }
-
-    this._replaceMarker = null;   // it landed; from here on these are ordinary edits
-    this._setStatus('synced');
     return true;
   };
 
@@ -1225,17 +1493,11 @@
    */
   SyncClient.prototype._compact = async function (state) {
     try {
-      var res = await this.auth.fetchWithAuth(this.endpoint, {
+      var res = await this._request(this.endpoint, {
         method: 'PUT',
         body: JSON.stringify({ data: state, baseVersion: this.version, compact: true }),
-      });
-      if (!res.ok) return false;          // someone wrote first; compaction can wait
-      var body = await res.json();
-      if (body && typeof body.version === 'number') {
-        this._setVersion(body.version);
-        this._writeBase(state, body.version);
-      }
-      return true;
+      }, this.writeTimeoutMs);
+      return res.ok;                      // not ok: someone wrote first; compaction can wait
     } catch (e) {
       console.warn('[SYNC_WIP] compaction skipped:', e);
       return false;
@@ -1508,6 +1770,7 @@
     if (!collisions || !collisions.length) return Promise.resolve();
     this._pendingItemConflicts = (this._pendingItemConflicts || []).concat(collisions);
 
+    var who = this._account();
     this._collisionPromise = (async function () {
       var answers = null;
       if (self.onItemConflict) {
@@ -1519,6 +1782,10 @@
           answers = null;
         }
       }
+
+      // Another account signed in while this was open: the answer is not about its data.
+      var now = self._account();
+      if (now !== null && now !== who) return;
 
       var doomed = [];
       var done = Object.create(null);
@@ -1551,7 +1818,12 @@
   };
 
   /** A 409 from an operation push: take theirs, rebase mine on top, push again. */
-  SyncClient.prototype._rebaseOnServer = async function (conflict, myOps, sending, attempt) {
+  SyncClient.prototype._rebaseOnServer = async function (conflict, attempt) {
+    this._dirty = true;
+    // A backup was chosen while the operations were out: it is not merged with anything.
+    if (this._replacing) return this._save(attempt + 1);
+    if (this._foundUnanswered(conflict.missingOps)) return this._save(attempt + 1);
+
     var base = this._readBase();
     var usable = base
       && !conflict.needSnapshot
@@ -1561,11 +1833,14 @@
       && base.version >= conflict.snapshotVersion
       && base.version < conflict.version;
 
-    if (!usable) {
+    // What this device changed, up to now: edits made while the save was out count too.
+    var myOps = usable && diffOps(base.state, this.getState(), this.collections,
+      { dev: this.deviceId, ignoreKeys: this.ignoreKeys });
+
+    if (!myOps) {
       // Their log no longer reaches back to my base (compaction), or the answer was
       // not one I can replay. Fall back to comparing whole states.
-      this._setVersion(conflict.version);
-      return this._handleStaleWrite(conflict, sending, attempt);
+      return this._handleStaleWrite(conflict, attempt);
     }
 
     var theirOps = conflict.missingOps.filter(function (op) { return op.v > base.version; });
@@ -1588,13 +1863,13 @@
     // this device looked like before that fold-in is stashed, so it can be put back.
     var message = this._describeChange(premerge, mine, 'Merged changes from your other device');
     var actionId = this._stashBefore(premerge, { kind: 'merge', message: message, version: conflict.version });
-    this._setVersion(conflict.version);
-    this._writeBase(newBase, conflict.version);
+    // The state first: stopped half way, a base that is ahead would read as deletions.
     this.setState(mine);
+    this._agree(conflict.version);
+    this._writeBase(newBase, conflict.version);
 
-    this._dirty = true;
-    var ok = await this.saveToServer(attempt + 1);
-    this._reportMerge(rebase.stats, theirOps.length, theirState, sending,
+    var ok = await this._save(attempt + 1);
+    this._reportMerge(rebase.stats, theirOps.length, theirState, premerge,
       { actionId: actionId, kind: 'merge', message: message });
     // Everything else is already saved. Only the disputed entries are outstanding,
     // and nothing here waits for the answer.
@@ -1602,9 +1877,25 @@
     return ok;
   };
 
+  /**
+   * Is this a copy of the page's data? false: there is none yet. Data the page cannot
+   * read (a newer format) is neither: it throws, so that nothing is saved over it.
+   */
+  SyncClient.prototype._usable = function (raw) {
+    if (raw == null) return false;
+    if (this.accept(raw)) return true;
+    var blank = typeof raw === 'object' && Object.keys(raw).every(function (k) {
+      var v = raw[k];
+      return v == null || (typeof v === 'object' && Object.keys(v).length === 0);
+    });
+    if (!blank) throw new Error('the account holds data this page cannot read; it may need an update');
+    return false;
+  };
+
   /** The other side's full state, out of a 409 body. */
   SyncClient.prototype._conflictState = function (conflict) {
-    if (conflict.data == null || !this.accept(conflict.data)) return null;
+    if (!('data' in conflict)) throw new Error('a refused save came without the account copy');
+    if (!this._usable(conflict.data)) return null;
     return this.normalize(this._materialise(conflict.data, Array.isArray(conflict.ops) ? conflict.ops : []));
   };
 
@@ -1619,30 +1910,66 @@
    * the PC, which is exactly the behaviour the meds store's view-state exclusion was
    * written to prevent.
    */
-  SyncClient.prototype._handleStaleWrite = async function (conflict, myState, attempt) {
-    this._setVersion(conflict.version);
-
+  SyncClient.prototype._handleStaleWrite = async function (conflict, attempt) {
+    if (!isSafeInt(conflict.version)) throw new Error('a refused save came without a version');
+    var version = conflict.version;
     var theirs = this._conflictState(conflict);
+    this._dirty = true;             // unsaved until one of these ends well
 
     if (theirs === null) {
       // Server has nothing usable; ours is the only real copy.
-      this._dirty = true;
-      return this.saveToServer(attempt + 1);
+      this._clearBase();
+      this._agree(version);
+      if (this._replacing) this._replaceOver(version);
+      return this._save(attempt + 1);
     }
 
-    if (this.canonical(myState) === this.canonical(theirs)) {
-      this._dirty = true;
-      return this.saveToServer(attempt + 1);
+    if (this.canonical(this.getState()) === this.canonical(theirs)) {
+      this._sameAs(theirs, version);
+      return this._save(attempt + 1);
     }
 
-    this._pendingServerState = theirs;
-    this._pendingServerVersion = Number(conflict.version) || 0;
-    this._pendingServerAt = parseWhen(conflict.updatedAt);
-    this._noteReplace(readReplaceMarker(conflict.replace), theirs);
-    this._dirty = true;             // still unsaved until the conflict is resolved
+    return this._park(theirs, version, parseWhen(conflict.updatedAt), readReplaceMarker(conflict.replace));
+  };
+
+  /** The account holds what this device holds, whoever wrote it. */
+  SyncClient.prototype._sameAs = function (theirs, version) {
+    this._setReplacing(null);       // if there was one, this is what it wanted
+    this._writeBase(theirs, version);
+    this._agree(version);
+  };
+
+  /**
+   * The two copies differ and only the person can say which one counts. Nothing is
+   * remembered about the account's version: closing the page before the answer leaves
+   * this device where it was, and asking again.
+   * @returns {'conflict'}
+   */
+  SyncClient.prototype._park = function (theirs, version, at, marker) {
+    // The same copy as the one already asked about stays that question.
+    if (!this._sameQuestion(theirs, version)) {
+      this._pendingServerState = theirs;
+      this._pendingServerVersion = version;
+      this._pendingServerAt = at || null;
+      this._noteReplace(marker, theirs);
+    }
     this._setStatus('conflict');
-    await this._raiseConflict();
+    this._toAsk = !this._resolving;
     return 'conflict';
+  };
+
+  /** Is this the copy the open question is about? A server without versions cannot say. */
+  SyncClient.prototype._sameQuestion = function (theirs, version) {
+    if (!this._pendingServerState || theirs === null) return false;
+    return this.versioned === false
+      ? this.canonical(this._pendingServerState) === this.canonical(theirs)
+      : this._pendingServerVersion === version;
+  };
+
+  SyncClient.prototype._unpark = function () {
+    this._pendingServerState = null;
+    this._pendingReplaceNotice = null;
+    this._toAsk = false;
   };
 
   /**
@@ -1675,10 +2002,27 @@
    * Called after login / session restore.
    * @returns {'in-sync'|'downloaded'|'uploaded'|'merged'|'conflict'|'none'}
    */
-  SyncClient.prototype.performSync = async function () {
-    if (!this.isLoggedIn()) return 'none';
+  SyncClient.prototype.performSync = function () {
+    var self = this;
+    var who = this._account();
+    if (who === null) return Promise.resolve('none');
+    // A second sync asked for before the first has read the account is the same question.
+    if (this._syncing && this._syncing.who === who) return this._syncing.run;
+    // Somebody else signed in: do not wait for an answer about the previous account.
+    if (this._cancel && this._who !== undefined && this._who !== who) this._cancel();
+    var syncing = { who: who, run: null };
+    this._syncing = syncing;
+    syncing.run = this._turnThenAsk(function () { return self._sync(syncing); }, 'none').then(function (out) {
+      if (self._syncing === syncing) self._syncing = null;
+      return out;
+    });
+    return syncing.run;
+  };
 
-    var server = await this.fetchFromServer();
+  SyncClient.prototype._sync = async function (syncing) {
+    var server = this._who === null ? null : await this._readAccount();
+    if (syncing && this._syncing === syncing) this._syncing = null;
+    if (!server || this._account() !== this._who) return 'none';
     if (server === 'error') {
       // Could not read the account copy — do NOT upload over it. Keep working
       // locally; the next edit or login retries.
@@ -1688,17 +2032,41 @@
 
     var mine = this.getState();
     var localHas = this.hasData(mine);
-    var serverHas = !!(server && this.hasData(server.state));
+    var serverHas = server.state !== null && this.hasData(server.state);
+    var same = serverHas && this.canonical(mine) === this.canonical(server.state);
 
-    if (!serverHas && localHas) {
-      this._dirty = true;
-      await this.saveToServer();
-      return 'uploaded';
+    // Still the copy the open question is about: leave it open. Anything else is
+    // decided afresh, and asked about again below if it has to be.
+    if (!same && this._sameQuestion(server.state, server.version)) {
+      return this._park(this._pendingServerState, server.version);
+    }
+    this._unpark();
+
+    if (this._replacing && same) this._setReplacing(null);       // already what it wanted
+
+    // A backup was chosen over everything. It goes up without a comparison, but only
+    // over the copy it was chosen over. An account that moved on since, or that this
+    // device had not seen yet, is asked about.
+    if (this._replacing) {
+      if (!serverHas) this._replaceOver(server.version);
+      if (this._replacing.over === server.version) return this._publish('uploaded');
+      return this._park(server.state, server.version, server.updatedAt, server.replace);
     }
 
-    if (serverHas && !localHas) {
+    if (!serverHas && localHas) {
+      // Whatever this device last agreed on, it was not with this empty account: a
+      // comparison with that base would find nothing to send.
+      this._clearBase();
+      this._agree(server.version);
+      return this._publish('uploaded');
+    }
+
+    // (Unless what is there is only this device's own save, undone here since.)
+    if (serverHas && !localHas && !this._foundUnanswered(server.ops)) {
       this.setState(server.state);
       this._writeBase(server.state, server.version);
+      this._agree(server.version);
+      this._dirty = false;
       this._setStatus('synced');
       return 'downloaded';
     }
@@ -1709,8 +2077,8 @@
 
       // No usable base — a first sync, cleared storage, or a page without
       // collections. Fall back to the two-way comparison this module started with.
-      if (this.canonical(mine) === this.canonical(server.state)) {
-        this._writeBase(mine, server.version);
+      if (same) {
+        this._sameAs(mine, server.version);
         this._setStatus('synced');
         return 'in-sync';
       }
@@ -1722,21 +2090,32 @@
       var caughtUp = await this._catchUpByContainment(server, mine);
       if (caughtUp) return caughtUp;
 
-      this._pendingServerState = server.state;
-      this._pendingServerVersion = server.version;
-      this._pendingServerAt = server.updatedAt || null;
-      this._noteReplace(server.replace, server.state);
-      this._setStatus('conflict');
-      await this._raiseConflict();
-      return 'conflict';
+      return this._park(server.state, server.version, server.updatedAt, server.replace);
+    }
+
+    // Emptied here and there since they last agreed: the log can still tell.
+    if (server.state !== null) {
+      var emptied = await this._reconcile(server, mine);
+      if (emptied) return emptied;
     }
 
     // Nothing on either side: the account was read and there is simply nothing to
     // sync yet. That is "synced", not "local" — someone who has just signed in on a
     // new device would otherwise read it as sync not working. No base is written,
     // because there is no state to base the next change on.
+    if (!this._compared || this.version !== server.version) {
+      this._clearBase();
+      this._agree(server.version);
+    }
     this._setStatus('synced');
     return 'none';
+  };
+
+  /** Save, and answer `done` only when it arrived. */
+  SyncClient.prototype._publish = async function (done) {
+    this._dirty = true;
+    var ok = await this._save(0);
+    return ok === true ? done : ok === 'conflict' ? 'conflict' : 'none';
   };
 
   /**
@@ -1745,6 +2124,7 @@
    */
   SyncClient.prototype._reconcile = async function (server, mine) {
     if (!this._opsEnabled()) return null;
+    this._foundUnanswered(server.ops);
 
     var base = this._readBase();
     if (!base) return null;
@@ -1765,6 +2145,7 @@
     var theyChanged = server.version !== base.version;   // integers, no content diffing
     var theirOps = (server.ops || []).filter(function (op) { return op.v > base.version; });
 
+    if (!theyChanged) this._agree(server.version);
     if (!iChanged && !theyChanged) {
       this._setStatus('synced');
       return 'in-sync';
@@ -1783,7 +2164,8 @@
         });
         this.setState(server.state);
         this._writeBase(server.state, server.version);
-        this._setVersion(server.version);
+        this._agree(server.version);
+        this._dirty = false;
         this._setStatus('synced');
         return 'downloaded';
       }
@@ -1803,11 +2185,10 @@
       });
       var keptMessage = this._describeChange(keptPre, kept, 'Caught up from your account');
       var keptAction = this._stashBefore(keptPre, { kind: 'catch-up', message: keptMessage, version: server.version });
+      this.setState(kept);            // before the base, as in _rebaseOnServer
       this._writeBase(server.state, server.version);
-      this._setVersion(server.version);
-      this.setState(kept);
-      this._dirty = true;
-      await this.saveToServer();
+      this._agree(server.version);
+      var keptOut = await this._publish('merged');
       this._reportMerge(
         { applied: theirOps.length - down.held, overridden: 0, awaitingDecision: down.notices.length,
           bulkDeletesHeld: down.held, theirDeleteBeatMyEdit: 0, myDeleteBeatTheirEdit: 0,
@@ -1816,14 +2197,10 @@
         { actionId: keptAction, kind: 'catch-up', message: keptMessage },
       );
       this._raiseCollisions(down.notices);
-      return 'merged';
+      return keptOut;
     }
 
-    if (!theyChanged) {
-      this._dirty = true;
-      await this.saveToServer();
-      return 'uploaded';
-    }
+    if (!theyChanged) return this._publish('uploaded');
 
     // Both sides moved. Rebase mine onto theirs and publish — no dialog, because
     // for everything except a deletion meeting an edit the log has the answer.
@@ -1837,18 +2214,17 @@
     // the copy that existed before the merge is stashed and can be put back.
     var mergeMessage = this._describeChange(premerge, mine, 'Merged changes from your other device');
     var mergeAction = this._stashBefore(premerge, { kind: 'merge', message: mergeMessage, version: server.version });
+    this.setState(mine);              // before the base, as in _rebaseOnServer
     this._writeBase(newBase, server.version);
-    this._setVersion(server.version);
-    this.setState(mine);
+    this._agree(server.version);
 
-    this._dirty = true;
-    await this.saveToServer();
+    var out = await this._publish('merged');
     this._reportMerge(rebase.stats, theirOps.length, server.state, premerge,
       { actionId: mergeAction, kind: 'merge', message: mergeMessage });
     // The merge is saved. Disputed entries are asked about afterwards, and the
     // caller is not kept waiting for the answer.
     this._raiseCollisions(rebase.collisions.concat(screen.notices));
-    return 'merged';
+    return out;
   };
 
   /* ─────────────────────── the containment catch-up ───────────────────────
@@ -1879,6 +2255,7 @@
       // The declared data matches on both sides; only something excluded from it
       // differs. There is nothing to move and nothing to ask.
       this._writeBase(mine, server.version);
+      this._agree(server.version);
       this._setStatus('synced');
       return 'in-sync';
     }
@@ -1891,7 +2268,8 @@
       var actionId = this._stashBefore(pre, { kind: 'catch-up', message: message, version: server.version });
       this.setState(server.state);
       this._writeBase(server.state, server.version);
-      this._setVersion(server.version);
+      this._agree(server.version);
+      this._dirty = false;
       this._setStatus('synced');
       this._reportCatchUp('download', found, message, server.state, pre, actionId);
       return 'downloaded';
@@ -1900,13 +2278,12 @@
     // SERVER ⊆ LOCAL. The account copy is behind; publishing this device's state
     // adds what it is missing and removes nothing. Nothing changes HERE, so there
     // is nothing to stash and nothing to revert.
-    this._dirty = true;
-    var saved = await this.saveToServer();
-    if (saved === 'conflict') return 'conflict';
-    if (saved === true) {
+    this._agree(server.version);
+    var saved = await this._publish('uploaded');
+    if (saved === 'uploaded') {
       this._reportCatchUp('upload', found, this._catchUpMessage('upload', found), server.state, mine, null);
     }
-    return 'uploaded';
+    return saved;
   };
 
   /** What a collection is called out loud, singular or plural to suit the count. */
@@ -2105,7 +2482,10 @@
     });
     // replaceAll answers false when there is no account to publish to. The device
     // itself has still been put back, which is what was asked for.
-    return !!ok || !this.isLoggedIn();
+    // 'conflict': it was asked about, and answered by now. Done only if this copy won.
+    var won = ok === 'conflict' && !this._pendingServerState && this.syncStatus === 'synced'
+      && this.canonical(this.getState()) === this.canonical(restored);
+    return ok === true || won || !this.isLoggedIn();
   };
 
   /**
@@ -2180,17 +2560,43 @@
     if (state == null) return false;
     this._touchLocal();
     this.setState(state);
-    this._replaceMarker = {
-      at: Date.now(),
-      dev: this.deviceId,
-      source: (meta && typeof meta.source === 'string') ? meta.source.slice(0, 32) : 'replace',
-      removed: (meta && isSafeInt(meta.removed) && meta.removed >= 0) ? meta.removed : 0,
-      kept: (meta && isSafeInt(meta.kept) && meta.kept >= 0) ? meta.kept : 0,
-    };
-    if (!this.isLoggedIn()) return false;   // local-only; nothing to mark on a server
+    var who = this._account();
+    if (who === null) {
+      // Signed out, this is about this device only. Signing in compares it with the
+      // account afresh: with the old base, what it lacks would go up as deletions.
+      this._setReplacing(null);
+      this._unpark();
+      this._clearBase();
+      this._setVersion(0);
+      return false;
+    }
+    this._checkOwner(who);
+    this._setReplacing({
+      marker: {
+        at: Date.now(),
+        dev: this.deviceId,
+        source: (meta && typeof meta.source === 'string') ? meta.source.slice(0, 32) : 'replace',
+        removed: (meta && isSafeInt(meta.removed) && meta.removed >= 0) ? meta.removed : 0,
+        kept: (meta && isSafeInt(meta.kept) && meta.kept >= 0) ? meta.kept : 0,
+      },
+      who: who,
+      // An open question showed the account's copy: choosing this one answers it.
+      over: this._pendingServerState ? (this._asked || { version: this._pendingServerVersion }).version
+        : this._compared ? this.version : null,
+    });
+    this._unpark();
     clearTimeout(this._saveTimer);
     this._dirty = true;
     return this.saveToServer();
+  };
+
+  SyncClient.prototype._setReplacing = function (replacing) {
+    this._replacing = replacing;
+    this._storeRecord();
+  };
+
+  SyncClient.prototype._replaceOver = function (version) {
+    this._setReplacing({ marker: this._replacing.marker, who: this._replacing.who, over: version });
   };
 
   /* ─────────────────────────────── conflict resolution ───────────────────────────────
@@ -2206,71 +2612,109 @@
     if (this._resolving) return;
     this._resolving = true;
     try {
-      var choice;
-      if (this.onConflict) {
-        // The page has its own modal (meds does). It may resolve by itself and
-        // return nothing — in that case we do not second-guess it.
-        choice = await this.onConflict({
-          mine: this.getState(),
-          theirs: this._pendingServerState,
-          theirVersion: this._pendingServerVersion,
-          canMerge: !!this.merge,
-          client: this,
-        });
-      } else {
-        choice = await this.promptConflict();
+      while (this._pendingServerState) {
+        // An answer counts for the copy that was shown, and for no other.
+        var asked = this._asked = { state: this._pendingServerState, version: this._pendingServerVersion };
+        var choice;
+        if (this.onConflict) {
+          // The page has its own modal (meds does). It may resolve by itself and
+          // return nothing — in that case we do not second-guess it.
+          choice = await this.onConflict({
+            mine: this.getState(),
+            theirs: asked.state,
+            theirVersion: asked.version,
+            canMerge: !!this.merge,
+            client: this,
+          });
+        } else {
+          choice = await this.promptConflict();
+        }
+        if (choice === 'mine') await this.resolveConflict(false);
+        else if (choice === 'theirs') await this.resolveConflict(true);
+        else if (choice === 'merge') await this.resolveConflictMerge();
+        // Dismissed: it stays parked. The account moved on meanwhile: ask about that.
+        if (this._pendingServerState === asked.state) break;
       }
-      if (choice === 'mine') await this.resolveConflict(false);
-      else if (choice === 'theirs') await this.resolveConflict(true);
-      else if (choice === 'merge') await this.resolveConflictMerge();
     } finally {
       this._resolving = false;
+      this._asked = null;
     }
+  };
+
+  /** Apply an answer in a turn of its own, if the question is still the one asked. */
+  SyncClient.prototype._answer = function (apply) {
+    var self = this;
+    var asked = this._asked ? this._asked.state : this._pendingServerState;
+    return this._turnThenAsk(function () {
+      if (asked && self._pendingServerState !== asked) {
+        if (self._pendingServerState) return 'conflict';           // moved on: asked again
+        return self._dirty ? self._save(0) : true;                 // settled meanwhile
+      }
+      var version = self._pendingServerVersion;
+      self._unpark();
+      return apply(asked, version);
+    }, false);
+  };
+
+  /** Save this device's copy over the one the person was shown. The version is kept in
+   *  memory only: a save that never lands is asked about again after a restart. */
+  SyncClient.prototype._saveOver = function (version) {
+    this.version = version;
+    this._compared = true;
+    if (this._replacing) this._replaceOver(version);
+    this._dirty = true;
+    return this._save(0);
   };
 
   /** @param {boolean} useServer true = keep the account copy, false = keep this device */
-  SyncClient.prototype.resolveConflict = async function (useServer) {
-    var pending = this._pendingServerState;
-    var pendingVersion = this._pendingServerVersion;
-    this._pendingServerState = null;
-    this._pendingReplaceNotice = null;
-
-    if (useServer && pending) {
+  SyncClient.prototype.resolveConflict = function (useServer) {
+    var self = this;
+    var theirs = this._pendingServerState;
+    var who = this._account();
+    if (useServer) {
+      if (!theirs) return Promise.resolve(false);                       // settled meanwhile
+      if (this._asked && this._asked.state !== theirs) return Promise.resolve('conflict');
+      if (who && this._owner && who !== this._owner) return Promise.resolve(false);
+      // At once, not in a turn: a dose logged right after this answer must be added to
+      // the copy that was chosen, not dropped with the other one. While a question is
+      // open the only turn there can be is a sync, which looks at the state afresh
+      // when it has read the account.
       // Taking the account copy abandons whatever replacement this device was
       // holding; it must not be published later as though it were still wanted.
-      this._replaceMarker = null;
-      this.setState(pending);
-      this._writeBase(pending, pendingVersion || this.version);
+      var version = this._pendingServerVersion;
+      this._unpark();
+      this._setReplacing(null);
+      this.setState(theirs);
+      this._writeBase(theirs, version);
+      this._agree(version);
+      clearTimeout(this._saveTimer);
       this._dirty = false;
       this._setStatus('synced');
-      return true;
+      return Promise.resolve(true);
     }
-
-    this._dirty = true;
-    return this.saveToServer();
+    return this._answer(function (theirs, version) {
+      if (!theirs) { self._dirty = true; return self._save(0); }
+      return self._saveOver(version);
+    });
   };
 
   /** Keep BOTH sides. Requires a merge function from the page. */
-  SyncClient.prototype.resolveConflictMerge = async function () {
-    var pending = this._pendingServerState;
-    this._pendingServerState = null;
-    this._pendingReplaceNotice = null;
-    // Keeping both sides is the opposite of replacing one with the other.
-    this._replaceMarker = null;
-    if (!pending) return false;
-    if (!this.merge) {
-      console.warn('[SYNC_WIP] no merge function configured; keeping this device');
-      this._dirty = true;
-      return this.saveToServer();
-    }
-
-    var merged = this.merge(pending, this.getState());
-    // A merge function that mutates the page's own state in place (meds' mergeIn
-    // does) may return nothing; in that case the store has already been updated.
-    if (merged !== undefined && merged !== null) this.setState(merged);
-
-    this._dirty = true;
-    return this.saveToServer();
+  SyncClient.prototype.resolveConflictMerge = function () {
+    var self = this;
+    return this._answer(function (theirs, version) {
+      // Keeping both sides is the opposite of replacing one with the other.
+      self._setReplacing(null);
+      if (!theirs) return false;
+      if (!self.merge) {
+        console.warn('[SYNC_WIP] no merge function configured; keeping this device');
+        return self._saveOver(version);
+      }
+      var merged = self.merge(theirs, self.getState());
+      // A merge function that mutates the page's own state in place (meds' mergeIn
+      // does) may return nothing; in that case the store has already been updated.
+      if (merged !== undefined && merged !== null) self.setState(merged);
+      return self._saveOver(version);
+    });
   };
 
   /* ─────────────────────────────── built-in prompt ───────────────────────────────

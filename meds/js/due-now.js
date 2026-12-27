@@ -21,7 +21,7 @@
         return {
             on: set.dueNowList !== false && set.medsTrackingEnabled !== false,
             leadMin: LEAD_CHOICES.includes(lead) ? lead : 60,
-            // One rule for "Taken", wherever it is pressed: on a reminder or here.
+            // What Taken on a reminder logs. Here both times have their own button.
             takenAt: set.reminderTakenAt === 'tap' ? 'tap' : 'due',
         };
     }
@@ -123,17 +123,15 @@
      */
     const lateTakeOk = late => !late || late.action === 'take';
 
-    /** May a plain "Taken" be pressed for this one? */
-    const plainOk = it => it.status !== 'late' && (it.takeAt === 'now' ? it.canNow : it.canThen);
-
     /**
      * Log one. `when`: 'now', 'then' (the time it was due), or nothing for the plain rule.
+     * `key`: the slot the button was drawn for; nothing is logged when it is another by now.
      * @returns {{id:string, at:number}|null} the dose that was written
      */
-    function take(medId, when) {
+    function take(medId, when, key) {
         const now = Date.now();
         const it = items(now, true).find(x => x.med.id === medId);
-        if (!it) return null;
+        if (!it || (key && it.key !== key)) return null;
         const mode = when === 'now' || when === 'then' ? when : it.takeAt;
         if (mode === 'then' ? !it.canThen : !it.canNow) return null;
         // too late to take now in one press, by the guidance or the common rule: never
@@ -146,9 +144,9 @@
     }
 
     /** Skip one: recorded against the time it was due. @returns {string|null} the skip's id */
-    function skip(medId) {
+    function skip(medId, key) {
         const it = items(undefined, true).find(x => x.med.id === medId);
-        if (!it || it.status === 'soon') return null;
+        if (!it || it.status === 'soon' || (key && it.key !== key)) return null;
         return S().skipDose({ medId, at: it.dueTs, dose: it.dose, notifKey: it.key, source: 'app' });
     }
 
@@ -220,67 +218,58 @@
         return `due ${named} · in ${mins} min`;
     }
 
+    /** What a button says besides its medication: the time and the amount. Its key alone may
+     *  name only the day, and stays the same when the set time is changed. */
+    const stamp = it => `${it.dueTs}|${it.dose}`;
+
     /**
-     * One due dose: ONE main button, and a ⋯ that opens the rest (the other time,
-     * Other time…, Skip, Next dose details). Due on time, the main button is the time
-     * the setting prefers; overdue, it is what the missed-dose guidance says. Every
-     * button is in `.due-acts`, main first.
+     * One due dose. Two different facts, so two buttons of one size: it was taken when it
+     * was due and not logged yet ("Took it 7:56 AM"), or it is being taken now. When one
+     * press may log only one of them (not due yet, a minimum gap, a daily limit), that
+     * one has the whole width. A ⋯ holds the rest (Other time…, Skip, Next dose details).
+     * Overdue, and the missed-dose guidance says skip: Skip is the one main button.
+     * Every button is in `.due-acts`, the main ones first.
      * @param {string} scope 'c' (the dashboard card) or 'p' (the Log page): ids stay unique
      */
     function rowHtml(it, set, now, scope) {
         const m = it.med, id = escapeHtml(m.id);
-        // the main button logs at one press: never a stand-in for focus after a redraw
+        // a main button logs at one press: never a stand-in for focus after a redraw
+        const shown = escapeHtml(stamp(it));
         const btn = (act, label, cls) =>
-            `<button type="button" class="btn small ${cls}" data-due="${act}" data-med="${id}"${/due-take/.test(cls) ? ' data-refocus-skip' : ''}>${label}</button>`;
-        // Two different facts: it was taken when it was due and not logged yet, or it is
-        // being taken now. Coming up, only "now" exists. Due (not late yet), the setting
-        // decides which of the two is the main button. Overdue, the main button follows
-        // the missed-dose guidance (see below).
-        const cfg = config(set);
-        const today = it.nd.date && D.ymd(new Date(it.dueTs)) === D.ymd(new Date(now));
+            `<button type="button" class="btn small ${cls}" data-due="${act}" data-med="${id}" data-key="${escapeHtml(it.key)}" data-shown="${shown}"${/due-take/.test(cls) ? ' data-refocus-skip' : ''}>${label}</button>`;
+        const MAIN = 'primary due-take';
         const dueAt = D.fmtTimeStr(it.nd.time, set);
+        const today = D.ymd(new Date(it.dueTs)) === D.ymd(new Date(now));
+        const dl = D.dayLabel(it.nd.date);
+        // "yesterday", or the day itself: "Fri 18 Dec"
+        const dueDay = /^(Today|Yesterday)$/.test(dl) ? dl.toLowerCase()
+            : `${new Date(it.dueTs).toLocaleDateString('en', { weekday: 'short' })} ${D.fmtDateShort(it.dueTs)}`;
+        // a time, or a date, is never split over two lines
+        const timeHtml = `<span class="due-t">${escapeHtml(dueAt)}</span>`;
         const menuId = `due-menu-${scope}-${id}`;
         const detailOpen = scope === 'c' && nextOpen === 'due:' + m.id;
         // the full next-dose card for this med: its last dose, level, and the dose to take next time
         const detailBtn = scope === 'c' ? `<button type="button" class="btn small ghost" data-due="details" data-med="${id}" aria-expanded="${detailOpen}">${detailOpen ? 'Hide dose details' : 'Next dose details'}</button>` : '';
-        let main, menu, blocked;
-        if (it.status === 'late') {
-            // Overdue: the guidance says take it now, or skip it. "Took it on time" is in
-            // the ⋯, for a dose that really was taken back then and not logged.
-            const takeNow = lateTakeOk(it.late);
-            const nowOk = it.canNow && takeNow;
-            const dl = D.dayLabel(it.nd.date);
-            // "yesterday 21:00", or the day itself: "Fri 18 Dec 09:00"
-            const dueDay = /^(Today|Yesterday)$/.test(dl) ? dl.toLowerCase()
-                : `${new Date(it.dueTs).toLocaleDateString('en', { weekday: 'short' })} ${D.fmtDateShort(it.dueTs)}`;
-            const onTime = it.canThen ? btn('then', escapeHtml(`Took it on time (${dueDay} ${dueAt})`), '') : '';
-            blocked = takeNow && !nowOk && !it.canThen;
-            // a minimum gap or a daily limit says not now: the form says why
-            main = !takeNow ? btn('skip', 'Skip this dose', 'primary due-take')
-                : nowOk ? btn('now', 'Taking it now', 'primary due-take') : btn('open', 'Open to log…', 'primary due-take');
+        const otherBtn = btn('open', 'Other time…', 'ghost');
+        let main, menu, blocked = false;
+        if (it.status === 'late' && !lateTakeOk(it.late)) {
+            main = btn('skip', 'Skip this dose', MAIN);
             // With no guidance saved, skipping is only the common rule: the person may
-            // know better, so "Taking it now" stays in the ⋯. Saved guidance that says
-            // skip offers no one-press "now".
-            // It opens the form (one press is refused for it), hence the "…".
-            const nowAlt = !takeNow && !it.late.info && it.canNow ? btn('open', 'Taking it now…', '') : '';
-            menu = nowAlt + onTime + (takeNow && !nowOk ? '' : btn('open', 'Other time…', 'ghost')) + (takeNow ? btn('skip', 'Skip', 'ghost') : '') + detailBtn;
+            // know better, so "Taking it now…" stays in the ⋯ (it opens the form: one
+            // press is refused for it). Saved guidance that says skip offers no "now".
+            // "Took it on time" is for a dose that really was taken back then.
+            menu = (!it.late.info && it.canNow ? btn('open', 'Taking it now…', '') : '')
+                + (it.canThen ? btn('then', escapeHtml(`Took it on time (${dueDay} ${dueAt})`), '') : '')
+                + otherBtn + detailBtn;
         } else {
-            // the Log page has the button beside the name, so its label is a little shorter
-            const thenLabel = today ? (scope !== 'c' ? `Took it ${dueAt}` : `Took it at ${dueAt}`) : `Took it ${D.dayLabel(it.nd.date).toLowerCase()} ${dueAt}`;
-            const nowOk = it.canNow;
-            const thenOk = it.status !== 'soon' && it.canThen;
-            const nowFirst = it.status === 'soon' || cfg.takenAt === 'tap' || !thenOk;
-            const mainAct = nowFirst ? (nowOk ? 'now' : thenOk ? 'then' : null) : (thenOk ? 'then' : nowOk ? 'now' : null);
-            const nowBtn = nowOk ? btn('now', 'Taking it now', mainAct === 'now' ? 'primary due-take' : '') : '';
-            const thenBtn = thenOk ? btn('then', escapeHtml(thenLabel), mainAct === 'then' ? 'primary due-take' : '') : '';
-            blocked = !nowOk && !thenOk;
-            // Nothing can be logged in one press (a minimum gap, a daily limit): the main
-            // button opens the form, which says why.
-            main = mainAct === 'now' ? nowBtn : mainAct === 'then' ? thenBtn
-                : btn('open', 'Open to log…', 'primary due-take');
-            const alt = mainAct === 'now' ? thenBtn : mainAct === 'then' ? nowBtn : '';
-            menu = alt + (blocked ? '' : btn('open', 'Other time…', 'ghost')) + (it.status !== 'soon' ? btn('skip', 'Skip', 'ghost') : '') + detailBtn;
+            const thenBtn = it.canThen ? btn('then', `<span>Took it ${today ? '' : `<span class="due-t">${escapeHtml(dueDay)}</span> `}${timeHtml}</span>`, MAIN) : '';
+            const nowBtn = it.canNow ? btn('now', 'Taking it now', MAIN) : '';
+            // Nothing can be logged in one press: the button opens the form, which says why.
+            blocked = !thenBtn && !nowBtn;
+            main = blocked ? btn('open', 'Open to log…', MAIN) : thenBtn + nowBtn;
+            menu = (blocked ? '' : otherBtn) + (it.status !== 'soon' ? btn('skip', 'Skip', 'ghost') : '') + detailBtn;
         }
+        main = `<span class="due-pair">${main}</span>`;
         const detail = detailOpen && window.Views && window.Views.nextDoseHtml ? window.Views.nextDoseHtml(m.id) : '';
         const doseTxt = it.dose != null ? escapeHtml(D.fmtDoseCount(m, it.dose, S().state.pens)) : '';
         // On the Log page the dose goes on the second line, so the name has the room
@@ -304,36 +293,56 @@
     const MORE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>';
 
     /**
-     * The "all taken" button's words, saying what pressing it records: "when due" when
-     * every one is logged at the time it was due, "now" when every one is logged at the
-     * press (the setting says so, or none is due yet), plain "All 2 taken" when they
-     * differ. '' for fewer than two.
-     * @param {any[]} plain  the rows it logs (plainOk)
+     * The rows one "All" button logs: every row not overdue that one press may log that
+     * way ('then', when it was due; 'now'). Each is checked with the ones before it
+     * counted as taken: two medications that share a daily limit may each fit alone and
+     * not together, and the button must not promise more than it logs.
+     * @param {any[]} list  items()
+     * @param {'then'|'now'} mode
+     * @param {number} now
      */
-    function allLabel(plain) {
-        if (plain.length < 2) return '';
-        const now = plain.every(it => it.takeAt === 'now'), then = plain.every(it => it.takeAt === 'then');
-        return `All ${plain.length} taken${now ? ' now' : then ? ' when due' : ''}`;
+    function allRows(list, mode, now) {
+        const st = S().state, meds = st.meds.concat(st.trashedMeds || []);
+        let doses = st.shots;
+        return list.filter(it => {
+            if (it.status === 'late' || !(mode === 'then' ? it.canThen : it.canNow)) return false;
+            const at = mode === 'then' ? it.dueTs : now;
+            const mine = doses.filter(x => x.medId === it.med.id).sort((a, b) => b.timestamp - a.timestamp);
+            if (!D.oneTapAllowed(it.med, mine, meds, doses, it.dose, at)
+                || !S().mayLogFromNotification({ medId: it.med.id, dose: it.dose, at, notifKey: it.key }, doses)) return false;
+            const dt = new Date(at);
+            doses = doses.concat([{ id: 'all:' + it.key, medId: it.med.id, dose: it.dose, timestamp: at, date: D.ymd(dt), time: D.hm(dt), notifKey: it.key }]);
+            return true;
+        });
     }
 
-    /** Home's rows and the "all taken" button; '' when nothing is due. */
+    /** "All 2 when due" and "All 2 now": each only when it logs two or more. */
+    function allHtml(list, now) {
+        const one = (mode, words) => {
+            const on = allRows(list, mode, now), n = on.length;
+            return n < 2 ? '' : `<button type="button" class="btn small" data-due="all-${mode}" data-keys="${escapeHtml(JSON.stringify(on.map(it => it.key)))}" data-shown="${escapeHtml(JSON.stringify(on.map(stamp)))}" data-refocus-skip>All ${n} ${words}</button>`;
+        };
+        const both = one('then', 'when due') + one('now', 'now');
+        return both ? `<div class="due-pair due-all">${both}</div>` : '';
+    }
+
+    /** Home's rows and the "All" buttons; '' when nothing is due. */
     function listHtml(now) {
         now = now || Date.now();
         const list = items(now);
         if (!list.length) return '';
         const set = S().state.settings;
-        const all = allLabel(list.filter(plainOk));
         const title = list.some(it => it.status !== 'soon') ? 'Due now' : 'Coming up';
         return `<div class="due-head">
                 <span class="card-title">${title}</span>
-                ${all ? `<button type="button" class="btn small ghost" data-due="all" data-refocus-skip>${all}</button>` : ''}
             </div>
-            <div class="due-list">${list.map(it => rowHtml(it, set, now, 'c')).join('')}</div>`;
+            <div class="due-list">${list.map(it => rowHtml(it, set, now, 'c')).join('')}</div>
+            ${allHtml(list, now)}`;
     }
 
     /**
-     * The Log page's "Take now": the same rows (one main button and a ⋯ each), then
-     * the "all taken" button. Listed whether or not Home's list is on.
+     * The Log page's "Take now": the same rows, then the "All"
+     * buttons. Listed whether or not Home's list is on.
      * @returns {{html:string, ids:string[]}} html '' when nothing is due
      */
     function takeNowHtml(now) {
@@ -341,11 +350,10 @@
         const list = items(now, true);
         if (!list.length) return { html: '', ids: [] };
         const set = S().state.settings;
-        const all = allLabel(list.filter(plainOk));
         return {
             ids: list.map(it => it.med.id),
             html: `<div class="due-list">${list.map(it => rowHtml(it, set, now, 'p')).join('')}</div>
-                ${all ? `<button type="button" class="btn ghost due-all-wide" data-due="all" data-refocus-skip>${all}</button>` : ''}`,
+                ${allHtml(list, now)}`,
         };
     }
 
@@ -445,18 +453,88 @@
     /** For the dashboard: the due doses, then the next one. '' when there is neither. */
     function cardHtml() {
         const inner = cardInner();
+        holdIfMoved(document.querySelector('[data-due-live]'), inner);
         return inner ? `<div class="card due-card" data-due-live="card">${inner}</div>` : '';
     }
+    /** What is where in a list of doses: each row's dose and buttons, then the "All" ones. */
+    const layout = root => [...root.querySelectorAll('.due-row, .due-all, .log-row')].map(r =>
+        [...r.querySelectorAll('[data-due], [data-log-now], [data-log-up]')].map(b => {
+            const d = /** @type {HTMLElement} */ (b).dataset;
+            return [d.due, d.key, d.keys, d.shown, d.logNow, d.logUp].join('|');
+        }).join(' '));
+    /**
+     * The list is about to be drawn again (a sync, the minute, another dose): when a row
+     * would leave its place, presses wait a moment as after a dose, so that a tap already
+     * on its way does not land on the row that moved up. A row added at the end moves none.
+     * @param {Element|null} shown  the list as it is on the page now, if it is
+     * @param {string} html         what it will be
+     */
+    function holdIfMoved(shown, html) {
+        if (!shown) return;
+        const next = document.createElement('template');
+        next.innerHTML = html;
+        const after = layout(next.content);
+        if (layout(shown).some((row, i) => row !== after[i])) settle();
+    }
+
+    /** Where each button that logs is on the screen now, by what it is. */
+    function spots() {
+        const at = new Map();
+        document.querySelectorAll('.due-card [data-due], .log-page [data-due], .log-page [data-log-now]').forEach(b => {
+            const he = /** @type {HTMLElement} */ (b), d = he.dataset;
+            if (he.offsetParent) at.set([he.closest('.log-page') ? 'log' : 'home', d.due, d.med, d.logNow].join('|'), he.getBoundingClientRect().top);
+        });
+        return at;
+    }
+    /**
+     * Run something that may move the dose rows without changing them (a warning above
+     * them, details opened between them): when one did move, presses wait as after a dose.
+     * @param {() => void} draw
+     */
+    function holdRows(draw) {
+        const before = spots();
+        draw();
+        if (!before.size) return;
+        const after = spots();
+        for (const [b, top] of before) if (after.has(b) && Math.abs(after.get(b) - top) > 4) { settle(); return; }
+    }
+
     /** Redraw Home's card after something was logged or skipped. (The Log page is
      *  redrawn with the rest of the page whenever the data changes.) */
     function refresh() {
         document.querySelectorAll('[data-due-live]').forEach(el => {
             const he = /** @type {HTMLElement} */ (el);
             const inner = cardInner();
+            holdIfMoved(he, inner);
+            const menu = /** @type {HTMLElement|null} */ (he.querySelector('.due-menu:not([hidden])'));
             // keepFocus: a redraw must not drop keyboard focus to <body>
-            window.UI.keepFocus(he, () => { if (inner) he.innerHTML = inner; else he.remove(); });
+            holdRows(() => window.UI.keepFocus(he, () => {
+                if (inner) he.innerHTML = inner; else he.remove();
+                // an open ⋯ menu stays open while its row is there
+                if (inner && menu && document.getElementById(menu.id)) toggleMenu(menu.id, true);
+            }));
         });
     }
+
+    /** Draw what is due now, on whichever page shows it. */
+    function redraw() {
+        const page = window.App && window.App.page;
+        // no card yet, and something to say by now: the page puts one in
+        if (page === 'log' || (page === 'dashboard' && !document.querySelector('[data-due-live]') && cardInner())) window.App.render();
+        else refresh();
+    }
+    // Home says what is due "now" and "in 40 min" too: redrawn each minute, and when the
+    // page is looked at again. (The Log page has its own minute, in log-page.js.)
+    const covered = () => !!document.querySelector('[aria-modal="true"], .modal-back, .drawer');
+    setInterval(() => {
+        if (window.App && window.App.page === 'dashboard' && !document.hidden && !covered()) redraw();
+    }, 60000);
+    document.addEventListener('visibilitychange', () => {
+        const page = window.App && window.App.page;
+        if (document.hidden || covered() || (page !== 'dashboard' && page !== 'log')) return;
+        if (page === 'log' && document.querySelector('.due-menu:not([hidden])')) return;
+        redraw();
+    });
 
     /** Open or close one row's ⋯ menu; every other one closes. */
     function toggleMenu(menuId, open) {
@@ -473,7 +551,34 @@
     // ------------------------------------------------ pressing
     const timeOf = ts => D.fmtTimeStr(D.hm(new Date(ts)), S().state.settings);
 
-    function press(act, medId) {
+    /**
+     * After a press that logged or skipped something, the row is gone and the next one is
+     * under the finger: presses that log are ignored for a moment, so a double tap cannot
+     * log another medication. (Undo is in the message, not in the list.)
+     */
+    const SETTLE_MS = 700;
+    let settledAt = -Infinity;
+    const settle = () => { settledAt = performance.now() + SETTLE_MS; };
+    const settling = () => performance.now() < settledAt;
+    // A ⋯ menu opens inside its row and moves the ones below it. Its own row stays put, and
+    // the choice in it is what comes next, so only the other rows wait (see the click below).
+    let menuAt = -Infinity;
+
+    /** The slot a button was drawn for is not the one on now. */
+    function changed() {
+        window.UI.toast('The list has changed, so nothing was logged. Check it and press again.', 'error');
+        redraw();
+    }
+
+    /**
+     * @param {string} act
+     * @param {string} [medId]
+     * @param {string} [key]     the slot the button was drawn for
+     * @param {string[]} [keys]  the slots an "All" button listed
+     * @param {string|string[]} [said]  the time and amount it showed (stamp), or each one's
+     * @param {boolean} [held]   the rows had just moved when it was pressed
+     */
+    function press(act, medId, key, keys, said, held) {
         const toast = window.UI.toast;
         const med = S().state.meds.find(m => m.id === medId);
         if (act === 'next' || act === 'details') {
@@ -488,24 +593,34 @@
             window.Modals.logDose(null, { medId });
             return;
         }
+        if (held) return;
+        const isAll = act === 'all-then' || act === 'all-now';
+        const shown = items(undefined, true);
+        const as = x => { const i = keys.indexOf(x.key); return i >= 0 && (!said || said[i] === stamp(x)); };
+        if (isAll ? !shown.some(as) : key && !shown.some(x => x.med.id === medId && x.key === key && (!said || said === stamp(x)))) { changed(); return; }
         // a dose logged or skipped: its row, and the details under it, go
-        if (nextOpen && nextOpen.startsWith('due:') && (act === 'all' || nextOpen === 'due:' + medId)) nextOpen = null;
-        if (act === 'all') {
-            const done = items(undefined, true).filter(plainOk).map(it => take(it.med.id)).filter(Boolean);
+        if (nextOpen && nextOpen.startsWith('due:') && (act.startsWith('all-') || nextOpen === 'due:' + medId)) nextOpen = null;
+        if (isAll) {
+            const mode = act === 'all-now' ? 'now' : 'then';
+            const done = allRows(shown.filter(as), mode, Date.now()).map(it => take(it.med.id, mode, it.key)).filter(Boolean);
             if (done.length) {
-                toast(`${done.length} dose${done.length === 1 ? '' : 's'} logged`, '',
+                settle();
+                const left = keys.length - done.length;
+                toast(`${done.length} dose${done.length === 1 ? '' : 's'} logged${left > 0 ? `, ${left} not: check the list` : ''}`, '',
                     { actions: [{ label: 'Undo', act: () => { done.forEach(x => S().deleteDose(x.id)); refresh(); } }] });
-            } else toast('Nothing was logged', 'error');
+            } else { changed(); return; }
         } else if (act === 'skip') {
-            const sid = skip(medId);
+            const sid = skip(medId, key);
+            if (sid) settle();
             if (sid) toast(`${med ? med.name : 'Dose'} skipped`, '', { actions: [{ label: 'Undo', act: () => { S().unskipDose(sid); refresh(); } }] });
             else toast('Nothing to skip: a dose is already logged for that time', 'error');
         } else {
             // One press logs only what needs no second look. Anything else (too late by
             // its guidance, a minimum gap, a daily limit) opens the form with the warning
             // at the top; saving it there always records the dose. Nothing is refused.
-            const it = items(undefined, true).find(x => x.med.id === medId);
-            const done = take(medId, act === 'take' ? undefined : act);
+            const it = shown.find(x => x.med.id === medId);
+            const done = take(medId, act === 'take' ? undefined : act, key);
+            if (done) settle();
             if (done) toast(`${med ? med.name : 'Dose'} logged at ${timeOf(done.at)}`, '',
                 { actions: [{ label: 'Undo', act: () => { S().deleteDose(done.id); refresh(); } }] });
             else if (med) {
@@ -537,10 +652,13 @@
         const t = /** @type {Element} */ (e.target);
         if (!t || !t.closest) return;
         const more = /** @type {HTMLElement|null} */ (t.closest('[data-due-more]'));
-        if (more) { e.preventDefault(); toggleMenu(more.dataset.dueMore); return; }
-        // a press anywhere else closes an open ⋯ menu
-        if (!t.closest('.due-menu')) toggleMenu(null, false);
+        const moved = () => { menuAt = performance.now() + SETTLE_MS; };
+        if (more) { e.preventDefault(); toggleMenu(more.dataset.dueMore); moved(); return; }
         const b = /** @type {HTMLElement|null} */ (t.closest('[data-due]'));
+        // asked before the menu closes, which moves the rows again
+        const held = settling() || (performance.now() < menuAt && !t.closest('.due-row.menu-open'));
+        // a press anywhere else closes an open ⋯ menu
+        if (!t.closest('.due-menu') && document.querySelector('.due-menu:not([hidden])')) { toggleMenu(null, false); moved(); }
         if (!b) return;
         e.preventDefault();
         // a choice made in a ⋯ menu closes it, and focus moves to that row's ⋯ first:
@@ -549,11 +667,13 @@
         if (b.closest('.due-menu')) {
             const row = b.closest('.due-row');
             toggleMenu(null, false);
+            moved();
             const more = /** @type {HTMLElement|null} */ (row && row.querySelector('[data-due-more]'));
             if (more) { try { more.focus({ preventScroll: true }); } catch (err) { /* ignore */ } }
         }
-        press(b.dataset.due, b.dataset.med);
+        press(b.dataset.due, b.dataset.med, b.dataset.key, b.dataset.keys ? JSON.parse(b.dataset.keys) : [],
+            b.dataset.keys && b.dataset.shown ? JSON.parse(b.dataset.shown) : b.dataset.shown, held);
     });
 
-    window.DueNow = { items, currentSlot, slotNd, take, skip, cardHtml, takeNowHtml, refresh, config, whenWords, nextUp, sameSlot, lateHintHtml, lateTakeOk, LEAD_CHOICES };
+    window.DueNow = { items, currentSlot, slotNd, take, skip, cardHtml, takeNowHtml, refresh, config, whenWords, nextUp, sameSlot, settle, settling: () => settling() || performance.now() < menuAt, holdIfMoved, holdRows, lateHintHtml, lateTakeOk, LEAD_CHOICES };
 })();

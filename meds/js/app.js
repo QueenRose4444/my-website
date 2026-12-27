@@ -176,7 +176,8 @@
                 else if (this.page === 'log') window.LogPage.render(main);
                 else V.renderDashboard(main);
             };
-            window.UI.keepFocus(main, redraw);
+            // (and a dose row that ends up somewhere else is not pressed for a moment)
+            window.DueNow.holdRows(() => window.UI.keepFocus(main, redraw));
             this.renderTopbarAuth();
             this.renderSyncDot();
         },

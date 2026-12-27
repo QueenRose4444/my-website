@@ -27,6 +27,10 @@ declare global {
         /** pain.js — body areas, the pain scales, and the arithmetic. */
         Pain: any;
         DueNow: any;
+        /** dose-times.js — every time a med is due inside a window, for the reminders. */
+        DoseTimes: any;
+        /** app-info.js — the page's version and what the phone app says about its reminders. */
+        AppInfo: any;
         /** pain-chart.js — pain over time, as SVG. */
         PainChart: any;
         /** labs.js — the blood test catalogue, unit conversion and calibration. */

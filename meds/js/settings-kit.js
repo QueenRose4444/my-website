@@ -10,6 +10,7 @@
 //                    section edits, so the two cannot disagree
 //   view(ctx, sub)   { title, html, bind?(ctx) } for the section itself (sub = '')
 //                    or one of its sub-screens (sub = 'advanced', 'period:morning', …)
+//   enter(ctx)?      the section was just opened (not only redrawn)
 // settings-hub.js draws the hub, opens a section in place, and steps back.
 // ================================================
 (function () {

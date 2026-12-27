@@ -368,6 +368,7 @@
         held: /** @type {Object<string, object[]>} */ (noneHeld()),
         auth: null,           // AuthManagerWip, set in init
         sync: null,           // SyncWip.SyncClient, set in init
+        localMissing: false,  // loadLocal found no usable stored copy
         listeners: [],
         syncStatus: 'local',  // 'local' | 'syncing' | 'synced' | 'error' | 'conflict'
 
@@ -485,6 +486,9 @@
                 // caller to notice it. The sync client applies the choice returned.
                 onConflict: () => self.askAboutConflict(),
             });
+            // Nothing was stored here, or it could not be read: the account must not take
+            // the gaps for deletions.
+            if (this.localMissing && this.sync.localMissing) this.sync.localMissing();
         },
 
         onChange(fn) { this.listeners.push(fn); },
@@ -500,6 +504,7 @@
                     return;
                 }
             } catch (e) { console.error('Failed to load local state', e); }
+            this.localMissing = true;
             this.adopt(this.normalize(emptyState()));
         },
 
@@ -519,13 +524,19 @@
             try {
                 // the held records too, or the next load would not have them to keep
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(this.syncState()));
+                if (this.sync && this.sync.localSaved) this.sync.localSaved(true);
+            } catch (e) {
+                console.error('Failed to save local state', e);
+                // sync must not remember more than this device does (see localSaved)
+                if (this.sync && this.sync.localSaved) this.sync.localSaved(false);
+            }
+            try {
                 // device prefs live in their own blob so phone and PC don't
                 // fight over view state through account sync
                 const dev = { activeMedId: this.state.activeMedId, settings: {} };
                 DEVICE_KEYS.forEach(k => { dev.settings[k] = this.state.settings[k]; });
                 localStorage.setItem(DEVICE_KEY, JSON.stringify(dev));
-            }
-            catch (e) { console.error('Failed to save local state', e); }
+            } catch (e) { console.error('Failed to save device settings', e); }
         },
 
         /**
@@ -999,11 +1010,11 @@
             if (!med) return null;
             const at = Number(intent.at);
             if (!Number.isFinite(at) || at <= 0) return null;
-            const key = intent.notifKey || null;
+            const key = intent.notifKey ? D.padKey(intent.notifKey) : null;
             const skips = this.state.skips || [];
-            if (skips.some(k => k.medId === med.id && ((key && k.notifKey === key)
+            if (skips.some(k => k.medId === med.id && ((key && k.notifKey && D.padKey(k.notifKey) === key)
                 || Math.floor(k.timestamp / 60000) === Math.floor(at / 60000)))) return null;
-            if (key && this.state.shots.some(s => s.notifKey === key)) return null;
+            if (key && this.state.shots.some(s => s.notifKey && D.padKey(s.notifKey) === key)) return null;
             const freqDays = D.freqOf(med);
             const nearMs = Number.isFinite(freqDays)
                 ? Math.min(freqDays * 86400000 / 2, 3 * 3600000) : 30 * 60000;
@@ -1223,40 +1234,26 @@
          * is idempotent on `notifKey`: a notification button is easy to double-tap on a
          * phone, and the queue can be drained by two tabs at once.
          *
-         * @param {{medId:string, dose:number, at:number, notifKey?:string}} intent
+         * Pressed after Skip for the same dose, it takes the place of that skip.
+         *
+         * @param {{medId:string, dose:number, at:number, notifKey?:string, slotTs?:number}} intent
+         *   `slotTs`: when it was due, for one recorded at the time of the press
          * @returns {boolean} false if it was rejected or already logged
          */
         logDoseFromNotification(intent) {
-            if (!intent || !intent.medId || !(intent.dose > 0)) return false;
+            if (!this.mayLogFromNotification(intent)) return false;
             const med = this.state.meds.find(m => m.id === intent.medId);
-            if (!med) return false;
             const at = Number(intent.at);
-            if (!Number.isFinite(at) || at <= 0) return false;
-
             const key = intent.notifKey || null;
-            if (key && this.state.shots.some(s => s.notifKey === key)) return false;
-            // Belt and braces for a re-queued intent with no key: the same med at the
-            // same minute is the same dose.
-            const minute = Math.floor(at / 60000);
-            if (this.state.shots.some(s => s.medId === intent.medId
-                && Math.floor(s.timestamp / 60000) === minute)) return false;
-            // A dose already logged by hand near the time this one was due IS this dose:
-            // somebody who logs it in the app and later taps Taken on the stale reminder
-            // took one dose, not two. Near = half the dosing interval, at most 3 hours
-            // (30 minutes for an as-needed med, which has no interval to halve).
-            const freqDays = D.freqOf(med);
-            const nearMs = Number.isFinite(freqDays)
-                ? Math.min(freqDays * 86400000 / 2, 3 * 3600000) : 30 * 60000;
-            // Only doses logged by hand count here: two different notifications are two
-            // different slots by construction (the key carries the slot's time).
-            if (this.state.shots.some(s => s.medId === intent.medId && !s.notifKey
-                && Math.abs(s.timestamp - at) < nearMs)) return false;
-
             const dt = new Date(at);
             const date = D.ymd(dt);
+            const slot = key ? D.padKey(key) : null;
+            const skipped = k => k.medId === med.id && !!slot && ((k.notifKey && D.padKey(k.notifKey) === slot)
+                || D.padKey(D.doseSlotKey(med, k.timestamp)) === slot);
             this.update(s => {
+                if ((s.skips || []).some(skipped)) s.skips = s.skips.filter(k => !skipped(k));
                 s.shots.push({
-                    id: `shot_${at}_${Math.random().toString(36).slice(2, 8)}`,
+                    id: this.notificationDoseId(at, key),
                     medId: intent.medId,
                     dose: intent.dose,
                     timestamp: at,
@@ -1271,6 +1268,61 @@
                 if (m && m.preferredNextDose != null) m.preferredNextDose = null;
             });
             return true;
+        },
+
+        /**
+         * The id of a dose logged under a reminder's key: made from its time, that key and
+         * this device, so two pages here applying the same press (the app and its background
+         * run, two tabs) write one entry. Another device makes a different id on purpose:
+         * with the same one, its own copy, synced late, would replace a dose edited since.
+         * Logging it again after Undo gives the same id: sync records that as an add after
+         * the delete, and it stays. An id still in use (that dose was since edited into
+         * another) is never given twice.
+         */
+        notificationDoseId(at, key) {
+            const device = this.sync && this.sync.deviceId;
+            if (!key || !device) return `shot_${at}_${Math.random().toString(36).slice(2, 8)}`;
+            const base = `shot_${at}_${`${D.padKey(key)}_${device}`.replace(/[^A-Za-z0-9-]+/g, '_')}`;
+            let id = base;
+            for (let n = 2; this.state.shots.some(s => s.id === id); n++) id = `${base}_${n}`;
+            return id;
+        },
+
+        /**
+         * Would logDoseFromNotification record this one, or is it already logged?
+         * @param {{medId:string, dose:number, at:number, notifKey?:string, slotTs?:number}} intent
+         * @param {Dose[]} [doses]  the doses to check against (default: the ones logged)
+         * @returns {boolean}
+         */
+        mayLogFromNotification(intent, doses) {
+            const shots = doses || this.state.shots;
+            if (!intent || !intent.medId || !(intent.dose > 0)) return false;
+            const med = this.state.meds.find(m => m.id === intent.medId);
+            if (!med) return false;
+            const at = Number(intent.at);
+            if (!Number.isFinite(at) || at <= 0) return false;
+
+            const key = intent.notifKey ? D.padKey(intent.notifKey) : null;
+            if (key && shots.some(s => s.notifKey && D.padKey(s.notifKey) === key)) return false;
+            // Belt and braces for a re-queued intent with no key: the same med at the
+            // same minute is the same dose.
+            const minute = Math.floor(at / 60000);
+            if (shots.some(s => s.medId === intent.medId
+                && Math.floor(s.timestamp / 60000) === minute)) return false;
+            // The very dose this reminder is about, typed in by hand, however late.
+            if (key && window.DoseTimes
+                && window.DoseTimes.takenByHand(med, shots, this.state.settings, key, Number(intent.slotTs) || 0)) return false;
+            // A dose already logged by hand near the time this one was due IS this dose:
+            // somebody who logs it in the app and later taps Taken on the stale reminder
+            // took one dose, not two. Near = half the dosing interval, at most 3 hours
+            // (30 minutes for an as-needed med, which has no interval to halve).
+            const freqDays = D.freqOf(med);
+            const nearMs = Number.isFinite(freqDays)
+                ? Math.min(freqDays * 86400000 / 2, 3 * 3600000) : 30 * 60000;
+            // Only doses logged by hand count here: two different notifications are two
+            // different slots by construction (the key carries the slot's time).
+            return !shots.some(s => s.medId === intent.medId && !s.notifKey
+                && Math.abs(s.timestamp - at) < nearMs);
         },
 
         /**

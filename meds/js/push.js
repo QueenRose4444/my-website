@@ -1,6 +1,6 @@
 // ================================================
 // push.js — Web Push client for the notifications-backend worker.
-// Builds the next ~7 days of dose + supply-low reminders from local
+// Builds the next 7 days of dose + supply-low reminders from local
 // state and replaces the server-side schedule whenever state changes.
 // Requires a signed-in account (the worker verifies the same JWT).
 // ================================================
@@ -315,9 +315,16 @@
     /** Was the dose this reminder is about logged, or skipped, since it was due? */
     function snoozeDone(sn, state) {
         const app = sn.data || {};
-        return (state.shots || []).some(x => (sn.key && x.notifKey === sn.key)
+        const key = sn.key ? D.padKey(sn.key) : '';
+        const med = app.medId && app.slotTs ? (state.meds || []).find(m => m.id === app.medId) : null;
+        if (med && window.DoseTimes) {
+            const log = (state.shots || []).filter(x => x.medId === med.id).sort((a, b) => b.timestamp - a.timestamp);
+            const slot = log.length ? window.DoseTimes.slotAnswered(med, D.withSkips(log, state.skips, med.id), state.settings || {}, app.slotTs, Date.now()) : null;
+            if (slot != null) return slot;
+        }
+        return (state.shots || []).some(x => (key && x.notifKey && D.padKey(x.notifKey) === key)
             || (app.medId && x.medId === app.medId && app.slotTs && x.timestamp >= app.slotTs - 3600000))
-            || (state.skips || []).some(k => (sn.key && k.notifKey === sn.key)
+            || (state.skips || []).some(k => (key && k.notifKey && D.padKey(k.notifKey) === key)
                 || (app.medId && k.medId === app.medId && app.slotTs && Math.abs(k.timestamp - app.slotTs) < 60000));
     }
     function snoozeRows(state, now, cfg) {
@@ -363,7 +370,7 @@
         });
         if (!all.length) { db.close(); return 0; }
         // In the order they were tapped: the first answer to a reminder is the one that
-        // counts (the Store refuses a second). getAll() returns them in key order, which
+        // counts (the Store refuses a second; only a Taken replaces a Skip). getAll() returns them in key order, which
         // put a later "Skip" ahead of an earlier "Taken" for the same reminder.
         const when = it => Number(it.tappedAt || it.at || 0);
         all.sort((a, b) => when(a) - when(b));
@@ -387,6 +394,7 @@
                     // When it was due, unless the person chose "when I tap it".
                     at: cfg.takenAt === 'tap' && it.tappedAt > 0 ? it.tappedAt : it.at,
                     notifKey: it.key,
+                    slotTs: it.app.slotTs,
                 });
                 if (ok) applied++;
                 // Delete either way. A rejected intent (already logged, med deleted) is
@@ -477,22 +485,61 @@
         return applied;
     }
 
-    function buildSchedule(state) {
+    /** What the server is sent: 7 days, and the 64 rows it keeps from one upload. */
+    const SCHEDULE_DAYS = 7, SCHEDULE_MAX = 64;
+
+    /**
+     * The soonest `max` reminders, but never none for a medication: each one's first
+     * reminder is kept before any second one, so a medication taken many times a day
+     * cannot push out one taken weekly.
+     * @param {any[]} rows
+     * @param {number} max
+     * @param {boolean} [whole]  end with a whole day: the first day that does not fit is left
+     *   out, with all after it, so that "set up to 19 Jan" is true of every medication
+     *   (each one's first reminder still stays). Not when that is the very first day.
+     */
+    function fitRows(rows, max, whole) {
+        rows.sort((a, b) => a.fireAt - b.fireAt);
+        if (rows.length <= max) return rows;
+        const seen = new Set(), keep = new Set();
+        for (const r of rows) {
+            const of = r.data && r.data.medId ? 'dose:' + r.data.medId : r.key;
+            if (!seen.has(of) && keep.size < max) keep.add(r);
+            seen.add(of);
+        }
+        const firsts = new Set(keep);
+        for (const r of rows) if (keep.size < max) keep.add(r);
+        const kept = rows.filter(r => keep.has(r));
+        if (!whole) return kept;
+        const cut = new Date(rows.find(r => !keep.has(r)).fireAt); cut.setHours(0, 0, 0, 0);
+        const days = kept.filter(r => r.fireAt < cut.getTime() || firsts.has(r));
+        return rows[0].fireAt < cut.getTime() ? days : kept;
+    }
+
+    /**
+     * Every reminder from now on.
+     * @param {any} state
+     * @param {{days?:number, max?:number}} [opts]  how far ahead, and how many at most. The
+     *   app asks for more than the web: its reminders are set on the phone itself.
+     */
+    function buildSchedule(state, opts) {
         // A reminder is uploaded until it is past, even inside the server's 30 s early
         // window: a schedule upload replaces every pending row, so leaving an imminent
         // one out here deleted it before it was sent. The server itself refuses
         // to re-add a key and time it has already sent, so it is never sent twice.
         const now = Date.now();
-        const horizon = now + 7 * 86400000;
+        const days = opts && opts.days > 0 ? opts.days : SCHEDULE_DAYS;
+        const max = opts && opts.max > 0 ? opts.max : SCHEDULE_MAX;
+        const horizon = now + days * 86400000;
         const set = state.settings || {};
         const rows = [];
         const cfg = reminderConfig(set);
-        const snoozed = new Set(readSnoozes().map(sn => sn.key));
+        const snoozed = new Set(readSnoozes().map(sn => D.padKey(sn.key)));
         /** When the dose reminder for the slot at `ts` should next be sent: at `ts`
          *  while that is ahead; after it, only while the slot is unanswered and has
          *  repeats to come (see repeatAt). */
-        const keyDone = key => (state.shots || []).some(x => x.notifKey === key)
-            || (state.skips || []).some(k => k.notifKey === key);
+        const keyDone = key => (state.shots || []).some(x => x.notifKey && D.padKey(x.notifKey) === key)
+            || (state.skips || []).some(k => k.notifKey && D.padKey(k.notifKey) === key);
         const dueOrRepeat = (ts, key, medId) => {
             const at = repeatAt(ts, now, cfg);
             if (!at) return at;
@@ -507,8 +554,8 @@
         for (const med of set.medsTrackingEnabled === false ? [] : (state.meds || [])) {
             // A stopped med has no next dose and no supply to run low, so it gets no
             // reminders. Worth being explicit: this schedule is pushed to the server and
-            // fires for up to 7 days, so without this you keep being told to take
-            // something you deliberately stopped — for a week after stopping it.
+            // fires for days, so without this you keep being told to take something
+            // you deliberately stopped.
             if (med.stoppedAt) continue;
             // PRN: no interval, so no dose reminder and no "days of supply left" —
             // both need a rate of use that an as-needed med does not have. A reminder
@@ -536,88 +583,34 @@
             if (!doseLog.length) continue; // nothing to predict from yet
             const freq = D.freqOf(med);
             // A skipped slot counts as answered: the next reminder is for the one after.
-            const nd = D.predictNextDose(med, D.withSkips(doseLog, state.skips, med.id), set);
-            if (!nd) continue;
+            const plan = window.DoseTimes.upcoming(med, D.withSkips(doseLog, state.skips, med.id), set, now, horizon);
+            if (!plan) continue;
+            const nd = plan.nd;
             const slots = D.getScheduleSlots(med);
-
-            if (freq < 0.95 && slots.length >= 2) {
-                // multi-daily: every slot on every day in the window
-                const startDay = new Date(); startDay.setHours(0, 0, 0, 0);
-                // From yesterday, so a late slot still inside its repeats after
-                // midnight is not dropped.
-                // Set weekdays: only the listed days have slots.
-                const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-                const onDays = new Set(D.getScheduleDays(med).map(e => e.day));
-                for (let day = -1; day <= 7; day++) {
-                    const dayDate = D.addDays(startDay, day);
-                    if (onDays.size && !onDays.has(DAY_NAMES[dayDate.getDay()])) continue;
-                    for (const sl of slots) {
-                        const ymdStr = D.ymd(dayDate);
-                        // "9:05" from an old save would make an Invalid Date: pad the hour
-                        const hhmm = String(sl.time).replace(/^(\d):/, '0$1:');
-                        const ts = new Date(ymdStr + 'T' + hhmm).getTime();
-                        if (isNaN(ts) || ts > horizon) continue;
-                        const key = D.doseSlotKey(med, ts, sl.time);
-                        const at = dueOrRepeat(ts, key, med.id);
-                        if (!at) continue;
-                        const dose = sl.dose != null ? sl.dose : nd.dose;
-                        rows.push({
-                            key,
-                            fireAt: at.fireAt,
-                            title: `${med.name} due`,
-                            // "your before bed dose" beats "your 22:30 dose" on a lock
-                            // screen — it is the phrasing the user set it up with.
-                            body: `${D.fmtDoseCount(med, dose, state.pens)} — ${D.anchorLabel(sl.anchor)
-                                ? `your ${D.anchorLabel(sl.anchor)} dose` : `${D.fmtTimeStr(sl.time, set)} dose`}`,
-                            url: OPEN_URL, tag: `dose-${med.id}-${sl.time}`,
-                            ...doseActions(med, dose, ts, set),
-                            ...(at.repeat ? { repeat: at.repeat } : {}),
-                        });
-                    }
-                }
-            } else {
-                // interval meds: the predicted dose + the next couple after it.
-                // A set-weekday or period schedule names its own next
-                // occurrences, each reminded at its remind-at time; the keys are still
-                // by the day, the same as every other once-a-day reminder.
-                let ts = new Date(nd.date).getTime();
-                const planned = Array.isArray(nd.following) ? [ts].concat(nd.following) : null;
-                // Missed more than one dose: start from the latest occurrence that is
-                // not in the future, not from the one after the last logged dose.
-                // Stepping only 3 on from that went silent after two missed days: every
-                // reminder was in the past, so a daily med never reminded again until a
-                // dose was logged by hand.
-                const stepMs = Math.max(0.25, freq) * 86400000;
-                // That occurrence is usually past and answers nothing, so it gets a 4th
-                // try: three ahead, the same as for a med taken on time.
-                let tries = 3;
-                if (!planned && ts < now - stepMs) {
-                    ts += Math.floor((now - ts) / stepMs) * stepMs;
-                    tries = 4;
-                }
-                for (let i = 0; i < tries && ts <= horizon; i++) {
-                    if (planned) { if (planned[i] == null) break; ts = planned[i]; if (ts > horizon) break; }
-                    // Keyed by the DAY it is due, not its place in this list: a key
-                    // like "the next one" is the same every week, and a Taken from
-                    // last week would make this week's look like a duplicate.
-                    const key = D.doseSlotKey(med, ts);
-                    const at = dueOrRepeat(ts, key, med.id);
-                    if (at) {
-                        // "your Night dose" when that occurrence is in a period
-                        const per = planned ? (i === 0 ? nd.period : (nd.followingPeriods || [])[i - 1]) : null;
-                        rows.push({
-                            key,
-                            fireAt: at.fireAt,
-                            title: `${med.name} due`,
-                            body: `${D.fmtDoseCount(med, nd.dose, state.pens)}${per ? ` — your ${per.name} dose` : ''}${set.shotLocationTrackingEnabled && nd.location && (!med.type || med.type === 'injection') ? ' · ' + nd.location : ''}`,
-                            url: OPEN_URL, tag: `dose-${med.id}`,
-                            // The same buttons as on a multi-daily reminder.
-                            ...doseActions(med, nd.dose, ts, set),
-                            ...(at.repeat ? { repeat: at.repeat } : {}),
-                        });
-                    }
-                    ts += stepMs;
-                }
+            // The site is known for the next dose only: the ones after it depend on where
+            // that one goes.
+            let site = set.shotLocationTrackingEnabled && nd.location && (!med.type || med.type === 'injection') ? ' · ' + nd.location : '';
+            for (const t of plan.times) {
+                // Keyed by the DAY it is due (and the time, more than once a day), not its
+                // place in this list: a key like "the next one" is the same every week, and
+                // a Taken from last week would make this week's look like a duplicate.
+                const key = D.doseSlotKey(med, t.ts, t.slot || undefined);
+                const at = dueOrRepeat(t.ts, key, med.id);
+                if (!at) continue;
+                // "your before bed dose" beats "your 22:30 dose" on a lock screen — it is
+                // the phrasing the user set it up with.
+                const which = t.slot ? ` — ${D.anchorLabel(t.anchor) ? `your ${D.anchorLabel(t.anchor)} dose` : `${D.fmtTimeStr(t.slot, set)} dose`}`
+                    : (t.period ? ` — your ${t.period.name} dose` : '') + site;
+                site = '';
+                rows.push({
+                    key,
+                    fireAt: at.fireAt,
+                    title: `${med.name} due`,
+                    body: D.fmtDoseCount(med, t.dose, state.pens) + which,
+                    url: OPEN_URL, tag: t.slot ? `dose-${med.id}-${t.slot}` : `dose-${med.id}`,
+                    ...doseActions(med, t.dose, t.ts, set),
+                    ...(at.repeat ? { repeat: at.repeat } : {}),
+                });
             }
 
             // supply-low: measured in total drug amount so split doses and
@@ -661,8 +654,8 @@
                     url: OPEN_URL, tag: `followup-${f.dose.id}`,
                 }));
         }
-        rows.sort((a, b) => a.fireAt - b.fireAt);
-        return rows.slice(0, 64);
+        // The web's 64 are sent again at each visit; what the app asked for may have to last.
+        return fitRows(rows, max, !!(opts && opts.max > 0));
     }
 
     // The last schedule the server accepted from this page. Every synced change asks
@@ -781,5 +774,7 @@
 
     window.Push = { supported, enable, disable, reschedule, buildSchedule, test, drainIntents, maxActions, installed, buttonTest,
         reminderConfig, BUTTON_PRESETS, SNOOZE_CHOICES, REPEAT_CHOICES, REPEAT_TIMES, repeatUnsupported, BACKEND,
-        lateSkipAt, openTakenForm };
+        lateSkipAt, openTakenForm,
+        /** Is this reminder's dose answered? {key, data: {medId, slotTs}} @see snoozeDone */
+        reminderAnswered: r => snoozeDone(r, window.Store.state) };
 })();
