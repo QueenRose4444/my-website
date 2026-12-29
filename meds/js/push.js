@@ -312,7 +312,26 @@
     function writeSnoozes(list) {
         try { localStorage.setItem(SNOOZE_KEY, JSON.stringify(list)); } catch { /* storage full or blocked */ }
     }
-    /** Was the dose this reminder is about logged, or skipped, since it was due? */
+    /**
+     * Has a dose taken ahead of its time already answered the one due at `slotTs`? By the
+     * schedule's own rule: going by what was logged up to then, the next dose is on a later
+     * day (for hours apart: at a later time). Without this, a daily dose taken three hours
+     * early left its reminder standing, though the schedule had already moved on.
+     * The key is compared too: a next dose that only moved within its day keeps its reminder.
+     * There must be such a dose, less than half an interval before: correcting an older one
+     * also moves the next time a little, and must not answer a dose nobody took. For the same
+     * reason, with hours between doses the next one must still be ahead.
+     */
+    function takenAhead(med, log, state, slotTs, key) {
+        const upTo = log.filter(x => x.timestamp <= slotTs);
+        if (!upTo.length || D.isPRN(med)) return false;
+        const freq = D.freqOf(med);
+        if (!(slotTs - upTo[0].timestamp < freq * 86400000 / 2)) return false;
+        const nd = D.predictNextDose(med, D.withSkips(upTo, (state.skips || []).filter(k => k.timestamp <= slotTs), med.id), state.settings || {});
+        const next = nd ? new Date(nd.date).getTime() : NaN;
+        return next > (freq < 0.95 ? Math.max(slotTs, Date.now()) : slotTs) && D.padKey(D.doseSlotKey(med, next, nd.time)) !== (key || D.padKey(D.doseSlotKey(med, slotTs)));
+    }
+    /** Was the dose this reminder is about logged, or skipped? */
     function snoozeDone(sn, state) {
         const app = sn.data || {};
         const key = sn.key ? D.padKey(sn.key) : '';
@@ -321,6 +340,7 @@
             const log = (state.shots || []).filter(x => x.medId === med.id).sort((a, b) => b.timestamp - a.timestamp);
             const slot = log.length ? window.DoseTimes.slotAnswered(med, D.withSkips(log, state.skips, med.id), state.settings || {}, app.slotTs, Date.now()) : null;
             if (slot != null) return slot;
+            if (takenAhead(med, log, state, app.slotTs, key)) return true;
         }
         return (state.shots || []).some(x => (key && x.notifKey && D.padKey(x.notifKey) === key)
             || (app.medId && x.medId === app.medId && app.slotTs && x.timestamp >= app.slotTs - 3600000))

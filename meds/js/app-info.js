@@ -9,7 +9,7 @@
     const { escapeHtml } = window.UI;
 
     /** The same value as the ?v= in index.html: change them together. */
-    const PAGE_VERSION = '20261227a';
+    const PAGE_VERSION = '20261229a';
 
     /** @type {AppInfoAnswer|null} the last answer; null until there is one */
     let info = null;
